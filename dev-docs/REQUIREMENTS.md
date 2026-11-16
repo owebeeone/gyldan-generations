@@ -123,15 +123,28 @@ disk, or shared between processes.
 - **GEN-21.** Every refusal the checked form makes has its own named reason,
   whether on following a pointer, on writing one (GEN-24) or on writing into
   a sealed segment (GEN-92).
-- **GEN-22.** A successful follow, checked or not, allocates no memory, builds
-  no text, and does no search that grows with the number of segments or the
-  size of the database. Text describing a fault is built only when the fault
-  is raised.
+- **GEN-22.** Following a pointer whose target segment is already available
+  through that pointer's own segment-space provider, checked or not, allocates
+  no memory, builds no text, and does no search that grows with the number of
+  segments or the size of the database. Available means mapped and admitted
+  for access after any existing
+  provider-required first-use integrity validation; another open's mapping
+  alone does not make this provider ready. On first access the provider may
+  attach an existing segment to its own open and perform that required
+  validation, including when the segment is already physically mapped. This
+  first-use admission may perform the necessary resource work and allocation;
+  failure propagates as the provider's exception in both checking forms.
+  This exception permits no unrelated first-read cache allocation. Successful
+  following builds no diagnostic text; text describing a fault is built only
+  when the fault is raised. Callers need not prepare mappings explicitly or
+  map the whole database before following pointers.
 - **GEN-23.** Following a runtime pointer in the unchecked form costs no more
   than a load of the segment's base and an addition. Following a stored
   pointer in the unchecked form costs no more than one atomic load of the
   word, the lookup of its own segment from its address (GEN-13), and the
-  lookup of the target segment's base.
+  lookup of the target segment's base. These cost bounds apply when the
+  target segment is already available as GEN-22 defines; required provider
+  attachment and first-use admission have the additional work described there.
 - **GEN-24.** Writing a stored pointer is checked by the same compile-time
   choice. The checked form refuses a store, an exchange or a
   compare-exchange, each refusal with its own named reason, when:
@@ -154,11 +167,19 @@ disk, or shared between processes.
 - **GEN-28.** A runtime pointer keeps naming the same object when the space
   takes its segment away and gives it back at another address, because it is
   followed through the space each time. While the space does not have the
-  segment, following the pointer is refused in the checked form (GEN-20).
+  segment and reports it absent instead of attaching it (GEN-22), following
+  the pointer is refused in the checked form (GEN-20).
 - **GEN-29.** Which form a pointer has when none is named is chosen by the
   build. Both forms can be used side by side in one program. No pointer
   operation of the unchecked form throws, except making a runtime pointer
-  (GEN-19, GEN-25).
+  (GEN-19, GEN-25) and propagating a provider failure from required attachment
+  or first-use admission (GEN-22). Access that can trigger either must not
+  declare an unconditional `noexcept`, including direct runtime/stored pointer following
+  and the fixed-reference wrappers. This does not enable checked pointer
+  validation in the unchecked form. Existing provider integrity validation
+  still applies in both forms, with its own named damage errors. A provider
+  I/O failure is not converted into an absent-segment or damaged-pointer refusal; those remain distinct
+  from failure to attach or validate an existing segment.
 
 ### Segments and allocation
 
@@ -169,7 +190,10 @@ disk, or shared between processes.
 - **GEN-31.** Every allocation is zero-filled, and is aligned to the
   alignment asked for and to at least eight bytes. Its address is aligned so,
   not only its offset, on every segment space, for alignments up to 4096
-  bytes.
+  bytes. Zero filling covers the allocation and its required metadata or
+  deterministic padding, not the segment's entire unused body. Creating,
+  retaining or rewinding a segment does not scrub its unused pages; reused
+  ranges are initialized when allocated again (GEN-34).
 - **GEN-32.** Where an allocation lands depends only on the mark it starts
   from, the sequence of sizes and alignments asked for, and the configured
   segment size. It does not depend on what a rewound or abandoned commit did
@@ -180,23 +204,36 @@ disk, or shared between processes.
 - **GEN-34.** A commit can give back what it allocated above an earlier mark
   of its own, by rewinding to that mark. After a rewind the same allocations
   land at the same places, zero-filled, including in a segment the commit had
-  rolled into.
-- **GEN-35.** A segment is made whole, at a fixed size: normally the
-  configured size (GEN-37 is the exception). This repository never asks for
-  one to grow.
-- **GEN-36.** Nothing is freed while a database is open.
-- **GEN-37.** A segment is made at the configured size, unless the
-  allocation it is made for does not fit in an empty segment of that size.
-  That allocation gets a segment made for it: the smallest size a segment may
-  have that holds it (GEN-102). Allocation then continues from the mark in
-  the usual way, in whatever that segment has left. Only an allocation larger
-  than a segment can ever be, which is 2^48 bytes less the segment's headers,
-  is refused.
+  rolled into. Rewind restores its per-segment used extents as well as its
+  mark, so discarded allocations do not enlarge a later seal (GEN-94).
+- **GEN-35.** In the first build, every segment of one independently written
+  tier is made whole at that tier's configured fixed capacity. Its physical
+  storage keeps that full size throughout allocation, rewind, abandonment and
+  sealing. This repository never asks for growth or shrinkage. Physical tail
+  trimming and automatic larger-segment creation are deferred; neither is a
+  prerequisite for the first build.
+- **GEN-36.** No allocated object or retained historical state is freed while
+  a database is open. The first build also retains the unused physical tail
+  of a sealed segment; there is no truncation worker.
+- **GEN-37.** The first build declares one payload-size maximum for the
+  tier's configured capacity and layout, accounting for headers, required
+  allocation metadata and the worst supported alignment up to 4096 bytes.
+  Every nonzero size up to that maximum must fit an empty configured segment
+  at every supported alignment; there is no smaller hidden limit for stricter
+  alignment or a larger advertised limit for weaker alignment. Refuse a size
+  above that maximum with gyldan-store's `AllocationRefused` reason `too_large`,
+  before changing the mark, used extents, roots or segment state, and without
+  creating a file or segment. The maximum is configuration-specific, not the
+  representation's maximum segment size.
+  Automatic creation of a larger segment for that allocation is deferred.
+  No additional numeric or fractional object-size limit is selected. This
+  limits one allocation, not a transaction: a commit may contain many supported
+  allocations and roll into multiple same-capacity segments.
 - **GEN-38.** These allocations are refused, in both forms of checking, each
   with the named reason gyldan-store's definition gives it (STORE-29 there):
   - one of zero bytes;
-  - one larger than a segment can ever be (GEN-37), which is the largest
-    object this store can hold;
+  - one above the uniform configured payload maximum of GEN-37, reported as
+    `too_large` even if a larger representable segment could hold it;
   - one asking for an alignment above 4096 bytes;
   - one that needs a new segment when no segment number is left, which is
     that definition's "no room left".
@@ -214,29 +251,64 @@ disk, or shared between processes.
 
 - **GEN-90.** The writable segments of a tier are the one that holds the
   published allocation mark and those the open commit has rolled into above
-  it. Every allocation goes into one of them. Nothing writes into a segment
-  below the one that holds the published mark.
+  it. Every allocation goes into one of them. Nothing allocates or writes
+  object data into a segment below the one that holds the published mark.
 - **GEN-91.** A segment is sealed when a commit is published, not when an
   allocation rolls over. On publication, every segment of the tier that lies
   wholly below the segment of the published allocation mark is sealed. A
   segment the open commit has allocated into is not sealed.
-- **GEN-92.** A sealed segment is never written again. The checked form
-  refuses a write into one, with its own named reason.
+- **GEN-92.** A logically sealed segment's body is never written again. The
+  checked form refuses a write into that body, with its own named reason.
+  This immutability does not prohibit the segment space from completing its
+  kind-owned header seal record after publication, including asynchronously
+  (GEN-94). That completion changes no object data and does not reopen the
+  segment for allocation or mutation.
 - **GEN-93.** Which segments are sealed depends only on the published
   allocation mark, and so only on the sequence of published allocations
   (GEN-32). Replaying the same changes seals the same segments.
 - **GEN-94.** Keeping a seal, and making it durable, is the segment space's
   job. This repository tells the space which segment to seal and the number
-  of the generation whose publication sealed it, and asks the space whether
+  of the generation whose publication sealed it, plus that segment's exact
+  retained used end, and asks the space whether
   a segment is sealed. The space records that number in the seal. Every
   segment that one publication seals is given the same number. It tells the
   space only after the store that publishes, so a publication that fails
   seals nothing. The shape of the call is stated here, in `WritableSpace`,
-  and every segment space meets it.
+  and every segment space meets it. Logical sealing and durable completion
+  are separate: the space may finish its seal record later, without changing
+  the generation number or the immutable body. File-backed completion and
+  protection belong to gyldan-mapped and its file collaborator, not to this
+  repository.
+
+  The used end is an exclusive byte offset from the segment's beginning,
+  at or above its first-object offset and no greater than its creation
+  capacity. The body content length is the used end minus the first-object
+  offset; headers are retained separately. The allocator tracks this end for
+  every segment touched by the commit, including required allocation metadata,
+  alignment padding and descriptors. It includes all retained allocations of
+  published generations, historical ones included, not only objects reachable
+  from the newest roots. Rejected, rewound or abandoned speculative ranges
+  do not increase it. A rollover can therefore leave unused bytes below the
+  segment's creation capacity. Freeze these per-segment extents before
+  publication and pass them with the original sealing generation. Neither
+  a last-write scan nor the final frontier alone determines these extents.
+  If a notification is lost, deterministic allocation replay can reconstruct
+  the original extent and generation; the provider leaves seal completion
+  pending until the exact values are available rather than guessing.
 - **GEN-95.** A commit that rewinds below a rollover, or is abandoned after
   one, leaves every segment it allocated into writable. The next commit
   starts from the same published mark and uses the same space again,
-  including whole segments the earlier commit rolled into.
+  including whole segments the earlier commit rolled into. Abandonment
+  restores the published per-segment used extents; prior speculative writes
+  cannot enlarge a later committed extent. Existing segment
+  files are retained; abort alone does not remove or recreate them. Later
+  commits may continue allocating in the earlier segment before one finally
+  needs to advance into a retained next segment. That segment is then reused;
+  it is created only if absent (GEN-30). Allocated ranges are zero-filled as
+  GEN-31/34 require. One fixed configuration per tier makes a retained next
+  segment reusable at that capacity. A different capacity is a configuration
+  mismatch to refuse, not a reason to resize or replace a segment. The future
+  varying-capacity case is deferred; ordinary abort has no file disposal path.
 - **GEN-96.** The number in a seal says where rebuilding resumes. Everything
   that the commits of the generations before that one allocated, their
   descriptors included, lies in sealed segments. That generation's own
@@ -298,7 +370,10 @@ disk, or shared between processes.
   the space has; and an unknown kind when the bytes named are not a
   descriptor that a commit wrote. Zero-filled memory is not a descriptor. A
   descriptor that has no descriptor before it and is not the first
-  generation's, or the reverse, is not a descriptor either.
+  generation's, or the reverse, is not a descriptor either. A provider failure
+  while admitting a known descriptor segment (GEN-22) propagates unchanged;
+  an I/O failure is not reported as absent or damaged descriptor bytes, and
+  a provider integrity failure retains its named damage reason.
 - **GEN-55.** A reader can get the pointer to its own generation's
   descriptor, and take that same generation again from it later. It can also
   get all its root slots as one value that compares equal to another
@@ -357,7 +432,8 @@ disk, or shared between processes.
   requires that the lock can be made from one value that names it.
   The configured segment size, which has a default, and the choice of GEN-61
   are parameters. A writer given a segment size that no segment may have
-  (GEN-102) is refused with a named reason when it is made.
+  (GEN-102), or one that differs from an existing tier's fixed configuration,
+  is refused with the named invalid-segment-size reason when it is made.
 
 ### Tiers
 
@@ -402,22 +478,38 @@ disk, or shared between processes.
 ### The segment space
 
 - **GEN-100.** A segment space says, for a segment number, where that
-  segment is in this process or that it does not have it. For a segment it
-  has, it gives the base address, where the segment's objects start and end,
-  whether it is sealed, and its tier. Any segment space, in this repository
-  or outside it, can make that answer.
+  segment is available through this provider or that it does not have it. For a segment it
+  has, it gives the base address, its configured capacity, where its readable
+  object body starts and ends, whether it is sealed, and its tier. Offsets are
+  relative to the segment's beginning. The provider validates that physical
+  size equals configured capacity; a shortened file is not a valid first-build
+  segment. Once the exact sealed extent is available the body end is the used
+  end of GEN-94. Logical closure can be observed before that extent arrives:
+  while the provider has validated the full physical size, its provisional
+  body bound may remain the original capacity, with existing snapshot and
+  allocation checks unchanged. This does not reopen writes. Allocation uses
+  the configured capacity of an unsealed segment. Any segment space, in this repository
+  or outside it, can make that answer. Providing a usable body view may attach
+  an existing segment to this provider's open and finish its existing required
+  first-use integrity validation (GEN-22). No usable body view escapes before
+  that admission succeeds. Provider failure propagates rather than being
+  returned as an unknown view. An unknown view represents an absent segment,
+  not an I/O error or failed integrity check during admission.
 - **GEN-101.** Making a segment whose number is taken is refused, and so is
   making one at a size no segment may have, each with its own named reason
   that is the same on every segment space. A creation that is refused leaves
   the number free for a later one.
-- **GEN-102.** A segment's size is a whole number of size units, at least one
-  unit and at most 2^48 bytes. The unit is one constant of this repository,
-  so that a segment made for a large allocation (GEN-37) has the same size on
-  every segment space. The unit is a whole number of 64 KiB, the unit in
+- **GEN-102.** A segment's configured capacity is a whole number of size
+  units, at least one unit and at most 2^48 bytes. The unit is one constant of
+  this repository, so a chosen configuration has the same size on every
+  segment space. The unit is a whole number of 64 KiB, the unit in
   which gyldan-files maps a file (FILES-49 there), so that a segment of any
   allowed size can be a mapped file. No segment space adds a rule of its own
   about sizes: a size that is allowed here can be made on every segment
   space.
+  This is the supported configuration/representation domain. It does not
+  authorize an individual allocation larger than the currently configured
+  usable capacity (GEN-37), nor a larger segment within that tier.
 - **GEN-103.** It offers, as named constants, the size unit, the smallest and
   the largest size a segment may have, and the default configured size. It
   answers whether a given size is one a segment may have. A caller can
@@ -432,7 +524,10 @@ disk, or shared between processes.
 - **GEN-81.** A heap segment is made whole, at a fixed size, and is sealed, as
   a file-backed one is. A write into a sealed heap segment is refused in the
   checked form. Its seal keeps the generation number it was given (GEN-94),
-  and the space gives that number back when asked.
+  and the space gives that number back when asked. It also retains the exact
+  used end supplied for the seal and exposes that logical body bound, matching
+  a file-backed provider. Its allocation remains at full physical capacity;
+  no heap shrink is required.
 - **GEN-82.** Every test of this repository runs on heap segments. The same
   tests run again on segment files in gyldan-mapped.
 - **GEN-83.** It supplies the writer's lock for a database in process memory.
@@ -465,8 +560,10 @@ Pointers:
 
 ```cpp
 // DefaultCheck is Checked or Unchecked. The build chooses which, with a header
-// selected by the include path (GEN-29). Pointer operations of the Unchecked
-// form are noexcept, except the two that make a runtime pointer (GEN-19, GEN-25).
+// selected by the include path (GEN-29). Unchecked operations have no pointer-
+// validation exceptions except runtime construction (GEN-19, GEN-25), but any
+// path that can attach or admit a target also propagates provider exceptions.
+// Such access paths are not unconditionally noexcept in either form.
 
 template<class T, CheckPolicy Check = DefaultCheck>
 class SegmentPtr {                         // the runtime form (GEN-11)
@@ -479,7 +576,7 @@ public:
     constexpr bool is_null() const noexcept;
     constexpr SegmentNumber segment() const noexcept;
     constexpr base::ByteOffset offset() const noexcept;
-    T* get() const;                                                   // one load and an add; null for null
+    T* get() const;                                                   // hot: base load + add; cold: GEN-22; null for null
     T* operator->() const;
     T& operator*() const;                                             // GEN-27
     template<class U> constexpr SegmentPtr<U, Check> as() const noexcept;
@@ -528,15 +625,17 @@ concept AddressTable = requires(const void* address) {
 The segment space, which gyldan-mapped and the heap segments here both meet:
 
 ```cpp
-class SegmentView {            // where one segment is in this process, or that it is unknown
+class SegmentView {            // this provider's admitted segment view, or unknown
 public:
     static constexpr SegmentView unknown() noexcept;
     // What a space says of a segment it has (GEN-100).
-    static constexpr SegmentView known(std::byte* base, base::ByteOffset first_object, base::ByteOffset end,
+    static constexpr SegmentView known(std::byte* base, base::ByteCount capacity,
+                                       base::ByteOffset first_object, base::ByteOffset end,
                                        Sealing sealing, Tier tier) noexcept;
     constexpr bool is_known() const noexcept;
+    constexpr base::ByteCount capacity() const noexcept;         // immutable logical creation size
     constexpr base::ByteOffset first_object() const noexcept;
-    constexpr base::ByteOffset end() const noexcept;
+    constexpr base::ByteOffset end() const noexcept;            // known seal extent: used_end; always within capacity
     constexpr Sealing sealing() const noexcept;                  // writable, sealed
     constexpr Tier tier() const noexcept;
     constexpr std::byte* address(base::ByteOffset) const noexcept;
@@ -546,17 +645,22 @@ template<class Space>
 concept SegmentSpace = requires(const Space& space, SegmentNumber number) {
     { space.view(number) } -> std::same_as<SegmentView>;
 };
+// view(number) may attach/admit the requested segment and propagate provider errors.
+// No noexcept requirement: direct pointer and fixed-reference access use this
+// demand-attachment route without requiring an explicit preparation call.
 
 template<class Space>
 concept WritableSpace = SegmentSpace<Space> &&
-    requires(Space& space, SegmentNumber number, base::ByteCount size, GenerationNumber sealed_by) {
+    requires(Space& space, SegmentNumber number, base::ByteCount size,
+             GenerationNumber sealed_by, base::ByteOffset used_end) {
         { space.create_segment(number, size) } -> std::same_as<SegmentView>;   // whole, at this size; GEN-101
-        { space.seal_segment(number, sealed_by) } -> std::same_as<SegmentView>;   // GEN-91, GEN-94
+        { space.seal_segment(number, sealed_by, used_end) } -> std::same_as<SegmentView>;   // GEN-91, GEN-94
     };
 // create_segment throws SegmentRefused for a number that is taken and for a
 // size no segment may have (GEN-101, GEN-102).
-// seal_segment is given the generation whose publication sealed the segment;
-// the space records it in the seal (GEN-94).
+// seal_segment receives the original sealing generation and exact exclusive
+// used-end offset from the segment's start; body length = used_end-first_object.
+// The provider records both facts in its own seal representation (GEN-94).
 
 class SegmentSize {            // the sizes a segment may have (GEN-102, GEN-103)
 public:
@@ -792,8 +896,10 @@ left.
   - alignment of the offset and of the address, for alignments from 1 to
     4096 bytes (GEN-31);
   - rollover to the next segment;
-  - an allocation larger than the configured segment size given a segment
-    made for it, and the next small allocation following it (GEN-37);
+  - the declared configured payload maximum accepted at every supported
+    alignment, and one byte above it refused as `too_large` before any mark,
+    extent, root or segment-creation change (GEN-37); the next valid allocation
+    lands exactly where it would have without the refused call;
   - each refusal of GEN-38, by gyldan-store's named reason, in both forms
     of checking, with the mark unchanged;
   - rewinding, across a rollover too, with the same pointers given again and
@@ -809,6 +915,15 @@ left.
   generation whose publication made it, the same for every segment that one
   publication sealed, and the descriptor of every generation that a commit
   made before that one lies in a sealed segment (GEN-94, GEN-96).
+  Capture each notification's original generation and exact used end, including
+  metadata/alignment padding and retained historical allocations. Force a
+  partial tail at rollover, then rewind or abandon farther speculative writes
+  before a smaller successful commit; those discarded writes must not enlarge
+  the seal. Repeat allocation replay and notification retry and compare the
+  same extents. Heap and mapped retain full configured physical capacity while
+  exposing the same known sealed body extent. The mapped owner verifies that
+  sealed files keep their full length and shortened files are refused. No
+  sealed object, historical allocation or physical tail is removed.
 - Generations:
   - the contents of the first generation, and the number and previous
     descriptor of each later one (GEN-47);
@@ -846,7 +961,17 @@ left.
   and when followed. A reader that holds a generation of each of two tiers
   sees neither change when the other tier commits, and the two tiers count
   their generations apart (GEN-70).
-- A check that a successful follow allocates nothing (GEN-22).
+- A check that following an already admitted target in this provider allocates
+  nothing and builds no diagnostic text (GEN-22). A demand-attachment test world records
+  first-use resource work, then injects provider failure through direct
+  runtime/stored pointer following and runtime/stored fixed-reference reads,
+  in both checking forms. The original provider exception reaches the caller
+  without termination, conversion to an unknown segment, or a new prewarm
+  requirement. Also start with a physically mapped but unverified segment:
+  required first-use validation runs before any body address is returned,
+  provider checksum damage stays distinct from I/O failure, and subsequent
+  admitted reads use the bounded path. This adds no eager whole-handle checksum
+  pass. Mapped runs the same paths with real mapping I/O and integrity failures.
 - The whole suite is run twice, once with each form of checking as the
   build's default (GEN-29).
 - Every one of these runs on heap segments here and is run again on segment
@@ -872,6 +997,15 @@ left.
 - What a tier's data about the tiers below it means (GEN-73). That belongs to
   whoever builds one tier on another.
 
+## Deferred storage features
+
+Automatic larger-segment allocation beyond GEN-37's configured payload maximum
+and physical truncation of unused sealed tails are outside the first build.
+Their varying-capacity reuse and mapping-lifetime questions are future work,
+not first-build completion gates. Exact used extents under GEN-94 remain
+required for seal checksums. Future scope is recorded in
+[deferred storage features](../../dev-docs/DEFERRED_STORAGE_FEATURES.md).
+
 ## Open decisions
 
 1. **How a tier names the tiers it is built on** (GEN-73). It is required
@@ -885,24 +1019,11 @@ left.
 
    Also undecided: whether, within a tier, a pointer may only point to
    earlier data.
-2. **A segment that already exists at another size than is needed.** An
-   allocation can roll into a segment number whose segment the space already
-   has: one an abandoned or rewound commit left (GEN-95), or one the space
-   made ahead. That segment may have the configured size when the allocation
-   needs a larger one (GEN-37), or a larger size when the configured one
-   would now be made. GEN-32 requires that this never changes where an
-   allocation lands. The options:
-   - the space makes the segment again at the size needed, and the old one is
-     discarded;
-   - a commit that is rewound or abandoned has the segments it made removed
-     at once, and a space makes a segment ahead only in a way that lets it be
-     made at any size when it is needed;
-   - the existing segment is kept and the allocation moves on to the next
-     number, in which case GEN-32 has to be weakened and a rebuild no longer
-     gives the same bytes.
-
-   What a segment space does with the segments of an abandoned commit, and
-   with a segment it makes ahead, follows from this.
+2. **Varying segment capacity is deferred.** GEN-35/37 establish one fixed
+   configured capacity per tier and refuse oversized allocations in the first
+   build. Ordinary retained-file reuse is settled by GEN-30/34/95. No resize,
+   replacement/removal or future variable-capacity protocol is needed to
+   complete that behavior; see the deferred storage feature record above.
 3. **Whether a segment space holds one tier or several.** Each tier has its
    own publication word, its own writer's lock and its own allocation mark
    (GEN-60, GEN-70). The options:
