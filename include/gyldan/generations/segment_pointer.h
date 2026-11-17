@@ -53,9 +53,13 @@ public:
     template<class U> constexpr SegmentPtr<U, Space, Check> as() const noexcept { return {space_, word_}; }
     T* get() const {
         if (is_null()) { return nullptr; }
-        auto view = Space::view(space_, segment());
-        if constexpr (Check == Checking::checked) { validate(view, base::ByteCount::of<T>(), base::Alignment::of<T>()); }
-        return reinterpret_cast<T*>(view.address(offset()));
+        if constexpr (Check == Checking::unchecked && requires { Space::address(space_, segment(), offset()); }) {
+            return reinterpret_cast<T*>(Space::address(space_, segment(), offset()));
+        } else {
+            auto view = Space::view(space_, segment());
+            if constexpr (Check == Checking::checked) { validate(view, base::ByteCount::of<T>(), base::Alignment::of<T>()); }
+            return reinterpret_cast<T*>(view.address(offset()));
+        }
     }
     T* operator->() const { return get(); }
     T& operator*() const {

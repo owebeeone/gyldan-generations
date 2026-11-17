@@ -7,6 +7,7 @@
 #include <gtest/gtest.h>
 #include <gyldan/generations/generations.h>
 #include <gyldan/generations/testing/model.h>
+#include <gyldan/generations/testing/provider_model.h>
 #include <gyldan/store/testing/allocation_conformance.h>
 #include "allocation_probe.h"
 
@@ -19,6 +20,7 @@ using Unchecked = g::UncheckedHeapStore;
 using Worlds = ::testing::Types<s::BasicWorld<Checked>, s::BasicWorld<Unchecked>>;
 namespace gyldan::store::testing { INSTANTIATE_TYPED_TEST_SUITE_P(Heap, AllocationConformance, Worlds); }
 namespace gyldan::generations::testing { INSTANTIATE_TYPED_TEST_SUITE_P(Heap, GenerationModel, Worlds); }
+namespace gyldan::generations::testing { INSTANTIATE_TYPED_TEST_SUITE_P(Heap, ProviderModel, Worlds); }
 
 template<class Call> auto pointer_fault(Call&& call) {
     std::optional<g::PointerFault> result;

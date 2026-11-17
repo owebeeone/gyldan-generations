@@ -61,7 +61,7 @@ public:
     SegmentView view(SegmentNumber number) const { return view(state_.get(), number); }
     static SegmentView view(context* state, SegmentNumber number) {
         const auto* found = state->segments[detail::raw(number)].load(std::memory_order_acquire);
-        return found == nullptr ? SegmentView::unknown() : SegmentView::whole(found->bytes, found->size);
+        return found == nullptr ? SegmentView::unknown() : SegmentView::whole(found->bytes, found->size).metadata(found->number, Tier::of(0), found->size);
     }
     static SegmentView create(context* state, SegmentNumber number, SegmentSize size) {
         if (size != state->capacity) { throw SegmentRefused(SegmentRefusal::invalid_size); }
@@ -73,7 +73,7 @@ public:
         for (std::uint64_t index = 0; index < count; ++index) { registry().prepare(page + index); }
         for (std::uint64_t index = 0; index < count; ++index) { registry().install(page + index, segment.get()); }
         segment->registered = true;
-        auto result = SegmentView::whole(segment->bytes, size);
+        auto result = SegmentView::whole(segment->bytes, size).metadata(number, Tier::of(0), size);
         state->segments[detail::raw(number)].store(segment.get(), std::memory_order_release);
         state->retained.push_back(std::move(segment));
         return result;

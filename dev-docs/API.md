@@ -98,7 +98,7 @@ new work starts from its mark and reuses retained same-capacity segments.
 Unreachable failed-initialization allocations may remain private until rollback;
 no reference is returned for them.
 
-## Provider handshake for mapped development
+## Provider handshake for heap and mapped bindings
 
 The Space facade is a copyable handle to a stable shared context. Its current
 substitutable operations are:
@@ -107,12 +107,20 @@ substitutable operations are:
 | --- | --- |
 | context, context_handle, pin | Stable context and process-private lifetime pin. |
 | identity, capacity | Semantic space identity and one configured SegmentSize. |
-| view(context, number) | Whole-segment bounds or unknown; perform required attachment/admission and propagate original failures. |
+| view(context, number) | Validated body bounds, physical capacity, segment number, tier and sealing metadata; perform required attachment/admission and propagate original failures. |
+| optional address(context, number, offset) | Unchecked admitted lookup: one base load plus addition, with the normal cold admission path on a miss. |
 | create(context, number, size) | Whole fixed-capacity creation, without replacing existing segments. |
 | locate(address) | Bounded registration lookup yielding context, segment and offset. |
 | publication(context) | Atomic publication outside segment bodies. |
 | register_allocation, allocation_at | Bounded provider-side holder lookup for this binding's private allocation prefix. |
 | optional prepare_publication(context) | Fallible provider work before the hook; visibility itself performs no fallible provider work. |
+| allocation_view(context, number) | Optional prepared-capacity lookup without a cold filesystem probe. |
+| begin_write(context, mark) | Optional writer-entry refresh/revocation before mutation. |
+| check_current(context) | Optional current readiness/replacement checks surrounding publication capture. |
+| observe_snapshot(context, mark) noexcept | Optional monotone frontier observation; no protection or I/O work. |
+| prepare_publication(context, generation, mark, span<FrozenExtent>) | Selected sealing-provider preparation; copies exact retained extents and performs fallible revocation before the visibility hook. |
+| publication_succeeded(context) noexcept | Dispatch already-prepared seal jobs after visibility, with no allocation or failure. |
+| abandon_publication(context) noexcept | Quarantine native writer access after abandoned protection preparation; retained reads survive. |
 
 Heap uses a direct segment index and seven-digit address-page table. Address
 registration may allocate; following an admitted pointer does not. The private
@@ -120,21 +128,28 @@ holder index uses one pointer per eight capacity bytes, separately from stored
 bytes; this simple heap bookkeeping is not a production memory optimum.
 Registrations disappear when the final context pin is destroyed.
 
-These are development handshakes, not evidence of an implemented mapped
-provider. Native writable-view revoke/retry/quarantine, shared format and typed
-read-only reopening require integration proof. A generic preflight hook alone
-does not prove that protocol.
+The three sealing callbacks form the `SealingProvider` concept. Heap retains
+the simple optional preflight path and advertises no sealing. Mapped implements
+the exact-extent callbacks and native protection/retry/quarantine protocol;
+see its [selected API](../../gyldan-mapped/dev-docs/API.md) and validation.
+`AllocationIndex` owns holder-prefix interpretation for providers, and
+`initialize_database_image` builds the initial descriptor and encoded publication
+in a private image before its provider names the file. `Snapshot::candidate`
+is an owner-only reconstruction capture and grants no current readiness.
 
 ## Explicit remaining scope
 
-`sealing_supported == false`: no seal notifications or durable seal records are
-simulated as successful. There is no mapping, OS protection, journal I/O,
-trimming, resizing or reclamation. Exact extents and the pre-publication
-boundary prepare for later work. Heap tests do not prove lawful typed access
-to arbitrary persistent objects reopened in another mapping or process.
+`HeapSegments::sealing_supported == false`; heap does not simulate durable
+completion. Mapped advertises sealing and owns its files, CRC records and
+native worker. Generations still implements no OS call, mapping, journal I/O,
+trimming, resizing or reclamation. The provider's native results and language
+object-lifetime boundary are reported separately from heap construction proof.
 
 The exported testing/model.h suite verifies retained views, abandonment, roots,
 empty commits and stored references through a world's lifecycle. Local tests
 cover atomics, failures, ledgers, replay, concurrency and allocation-free reads.
-Optional radix-map binding tests run over both store policies. Native persistence
-and full GEN acceptance remain phases six and seven of the plan.
+`testing/provider_model.h` additionally runs pointer atomics/identity, maximum
+alignment, deterministic rewind/reuse, frozen-candidate retry, lifetime pins
+and concurrent whole publication over both heap and native mapped worlds.
+Optional radix-map binding tests run over both store policies. Engine/Shared
+journal/recovery composition remains a downstream integration obligation.

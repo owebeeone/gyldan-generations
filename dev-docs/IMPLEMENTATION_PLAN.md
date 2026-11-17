@@ -184,3 +184,12 @@ requires mapped's exported-suite results and engine/shared publication/replay
 integration; passing heap tests alone is not evidence for those properties.
 The plan establishes order only and does not authorize changing requirements
 or sibling provider contracts without coordination.
+
+## 17 November mapped integration update
+
+The provider handshake, exact-extent preparation/dispatch, writer-entry refresh,
+readiness capture, native retry/quarantine, initial image and holder-index
+boundaries are implemented. Shared provider tests now run on heap and mapped
+worlds. See gyldan-mapped/dev-docs/API.md and VALIDATION.md for the selected
+interfaces and executed native matrix. Engine/Shared journal recovery and
+physical device power-cut acceptance are not claimed by these tests.

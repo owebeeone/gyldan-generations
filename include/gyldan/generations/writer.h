@@ -20,6 +20,7 @@ template<class Space, Checking Check> struct CommitData {
     std::atomic<CommitState> life{CommitState::open};
     std::uint64_t revision = 0;
     bool frozen = false;
+    std::vector<FrozenExtent> frozen_extents;
     SegmentPtr<GenerationDescriptor, Space, Check> candidate;
     CommitData(Space selected, Snapshot<Space, Check> previous, SegmentSize capacity)
         : space(std::move(selected)), base(std::move(previous)), allocator(space, base.allocation_mark(), capacity), roots(base.roots()) {}
@@ -60,7 +61,7 @@ public:
         Commit(Commit&& other) noexcept : data_(std::move(other.data_)) {}
         Commit& operator=(Commit&&) = delete;
         ~Commit() {
-            if (data_ && state() == CommitState::open) { data_->life.store(CommitState::abandoned, std::memory_order_release); }
+            if (data_ && state() == CommitState::open) { abandon(); }
         }
         auto context() const noexcept { return data_; }
         CommitState state() const noexcept { return data_->life.load(std::memory_order_acquire); }
@@ -114,7 +115,7 @@ public:
         template<class BeforeVisible> GenerationNumber publish(BeforeVisible&& hook) {
             data_->require_open();
             auto* space = data_->space.context_handle();
-            auto& publication = Space::publication(space);
+            auto&& publication = Space::publication(space);
             if (detail::wire(publication.load(std::memory_order_acquire)) != detail::PointerAccess::word(data_->base.descriptor())) {
                 throw InvalidUse(UsageFault::publication_moved);
             }
@@ -133,26 +134,43 @@ public:
                         }
                     }
                 }
+                // Reserve before allocating the one candidate descriptor. A
+                // metadata failure must not leave a second descriptor on retry.
+                data_->frozen_extents.reserve(used_ends().size() + 1);
                 auto allocated = data_->allocator.allocate(base::ByteCount::of<GenerationDescriptor>(), base::Alignment::of<GenerationDescriptor>(), generation());
                 auto* descriptor = std::construct_at(reinterpret_cast<GenerationDescriptor*>(allocated.address));
                 descriptor->initialize(generation(), data_->base.descriptor(), mark(), data_->roots);
                 data_->candidate = allocated.pointer.template as<GenerationDescriptor>();
+                data_->frozen_extents.clear();
+                for (const auto& [segment, end] : used_ends()) {
+                    if (segment < mark().segment()) { data_->frozen_extents.push_back({segment, end}); }
+                }
                 data_->frozen = true;
             }
             // Any provider must complete fallible revocation before this hook.
             // Heap has no OS protection to revoke. Sealing dispatch is deferred.
-            if constexpr (requires { Space::prepare_publication(space); }) { Space::prepare_publication(space); }
+            if constexpr (requires { Space::prepare_publication(space, generation(), mark(), std::span<const FrozenExtent>(data_->frozen_extents)); }) {
+                Space::prepare_publication(space, generation(), mark(), std::span<const FrozenExtent>(data_->frozen_extents));
+            } else if constexpr (requires { Space::prepare_publication(space); }) { Space::prepare_publication(space); }
             if (detail::wire(publication.load(std::memory_order_acquire)) != detail::PointerAccess::word(data_->base.descriptor())) {
                 throw InvalidUse(UsageFault::publication_moved);
             }
             std::invoke(std::forward<BeforeVisible>(hook));
             publication.store(detail::wire(detail::PointerAccess::word(data_->candidate)), std::memory_order_release);
+            if constexpr (requires { Space::publication_succeeded(space); }) {
+                static_assert(noexcept(Space::publication_succeeded(space)));
+                Space::publication_succeeded(space);
+            }
             data_->life.store(CommitState::published, std::memory_order_release);
             return generation();
         }
         GenerationNumber publish() { return publish([] {}); }
         void abandon() {
             data_->require_open();
+            if constexpr (requires { Space::abandon_publication(data_->space.context_handle()); }) {
+                static_assert(noexcept(Space::abandon_publication(data_->space.context_handle())));
+                Space::abandon_publication(data_->space.context_handle());
+            }
             data_->life.store(CommitState::abandoned, std::memory_order_release);
         }
     };
@@ -186,7 +204,11 @@ public:
     Commit begin() {
         if (has_open()) { throw InvalidUse(UsageFault::commit_already_open); }
         if (holding() == WriterHolding::not_held) { throw InvalidUse(UsageFault::lock_not_held); }
-        auto data = std::make_shared<detail::CommitData<Space, Check>>(space_, latest(), capacity_);
+        auto previous = latest();
+        if constexpr (requires { Space::begin_write(space_.context_handle(), previous.allocation_mark()); }) {
+            Space::begin_write(space_.context_handle(), previous.allocation_mark());
+        }
+        auto data = std::make_shared<detail::CommitData<Space, Check>>(space_, std::move(previous), capacity_);
         // Check number exhaustion before caller work or allocation.
         static_cast<void>(data->generation());
         active_ = data;

@@ -35,6 +35,14 @@ template<DatabaseSpace Space, Checking Check = default_check> class Snapshot {
 public:
     static Snapshot latest(const Space& space) {
         auto pin = space.pin();
+        if constexpr (requires { Space::check_current(pin.get()); }) { Space::check_current(pin.get()); }
+        auto result = candidate(space);
+        if constexpr (requires { Space::check_current(pin.get()); }) { Space::check_current(pin.get()); }
+        return result;
+    }
+    // Owner-only capture during reconstruction; does not grant current readiness.
+    static Snapshot candidate(const Space& space) {
+        auto pin = space.pin();
         const auto word = detail::wire(Space::publication(pin.get()).load(std::memory_order_acquire));
         if (word == 0) { throw base::Damaged(base::Damage::missing); }
         return from_pin(std::move(pin), detail::PointerAccess::make<GenerationDescriptor, Space, Check>(space.context_handle(), word));
@@ -54,7 +62,12 @@ public:
         static_assert(std::is_trivially_copyable_v<GenerationDescriptor>);
         GenerationDescriptor decoded;
         std::memcpy(&decoded, view.address(descriptor.offset()), sizeof(decoded));
-        return Snapshot(std::move(pin), descriptor, decoded);
+        Snapshot result(std::move(pin), descriptor, decoded);
+        if constexpr (requires { Space::observe_snapshot(result.context_handle(), result.allocation_mark()); }) {
+            static_assert(noexcept(Space::observe_snapshot(result.context_handle(), result.allocation_mark())));
+            Space::observe_snapshot(result.context_handle(), result.allocation_mark());
+        }
+        return result;
     }
     auto descriptor() const noexcept { return descriptor_; }
     auto previous() const noexcept { return previous_; }

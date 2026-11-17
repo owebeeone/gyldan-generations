@@ -49,7 +49,11 @@ public:
             const auto capacity = detail::raw(capacity_);
             if (payload <= capacity && detail::raw(bytes) <= capacity - payload) {
                 try {
-                    auto view = Space::view(space_, candidate.segment());
+                    auto view = [&] {
+                        if constexpr (requires { Space::allocation_view(space_, candidate.segment()); }) {
+                            return Space::allocation_view(space_, candidate.segment());
+                        } else { return Space::view(space_, candidate.segment()); }
+                    }();
                     if (!view.is_known()) {
                         if (detail::raw(candidate.next_free()) != detail::first_object) { throw InvalidUse(UsageFault::mark_outside_objects); }
                         view = Space::create(space_, candidate.segment(), capacity_);

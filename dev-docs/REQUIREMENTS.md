@@ -1024,35 +1024,16 @@ required for seal checksums. Future scope is recorded in
    build. Ordinary retained-file reuse is settled by GEN-30/34/95. No resize,
    replacement/removal or future variable-capacity protocol is needed to
    complete that behavior; see the deferred storage feature record above.
-3. **Whether a segment space holds one tier or several.** Each tier has its
-   own publication word, its own writer's lock and its own allocation mark
-   (GEN-60, GEN-70). The options:
-   - a segment space holds one tier. It has one publication word and one
-     series of segment numbers, and a database with several tiers has a
-     space for each. The interface as written assumes this: making a segment
-     names no tier, and a space has one publication word. A pointer into
-     another tier is then a pointer into another space;
-   - one segment space holds several tiers under one series of segment
-     numbers. Making a segment then names its tier, and a space gives a
-     publication word for each tier. The rule that an allocation moves to
-     the next segment number (GEN-30) then has to say which numbers a tier
-     may take, so that GEN-32 still holds when two tiers are written at the
-     same time.
-
-   How one open of segment files holds several tiers, which gyldan-mapped
-   has to decide, follows from this. Each part of a database that is written
-   independently already has a root file of its own there, and so a
-   publication word of its own (MAP-52 of gyldan-mapped, CAT-20 of
-   gyldan-catalog).
-4. **How a stored pointer finds its table when one process has segment spaces
-   of more than one kind** (GEN-13, GEN-18). Heap segments and segment files
-   each supply a table from an address to its segment. The pointer types
-   name no table, and one process can hold a database of each kind. The
-   options:
-   - one table for the whole process, whose shape is stated here, into which
-     every segment space enters its segments. Its memory is supplied from
-     outside, because reserving address space is an operating-system call
-     (GEN-1);
-   - the table is a compile-time parameter of the pointer types. A pointer
-     into heap segments and a pointer into segment files are then different
-     types, and a store names the table of its own space.
+3. **Settled for the mapped adapter: one unit/tier per segment space.** Each
+   independently published unit owns its publication word, allocation mark,
+   writer authority and local segment-number series. An open of a database
+   holds as many separate spaces as it needs. Ordinary pointers into another
+   tier are pointers into another space; checked access refuses them.
+4. **Settled for the mapped adapter: the pointer's Space type supplies lookup.**
+   Heap and mapped pointer families have different compile-time space types.
+   Each delegates address lookup to its own provider. All mapped units/opens
+   in one native linked runtime share mapped's single Files-backed direct
+   address table. Heap keeps its own OS-free table. This adds no OS dependency
+   to generations and needs no runtime guess of a pointer family's origin.
+   Independently loaded native runtimes require an explicit registry-sharing
+   ABI; that embedding is outside this first package.

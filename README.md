@@ -4,10 +4,12 @@ Header-only C++23 generation snapshots, deterministic segment allocation and a
 heap-backed `AllocationStore`. Production dependencies are gyldan-base and
 gyldan-store. No file or operating-system operation is implemented here.
 
-**Development milestone:** other libraries can use the heap store without
-waiting for mapped integration or sealing. `sealing_supported` is explicitly
-`false`. Native persistence, seal completion and full GEN acceptance are not
-claimed. See [API](dev-docs/API.md), the [phased plan](dev-docs/IMPLEMENTATION_PLAN.md)
+The heap binding keeps `sealing_supported == false`. The native
+[gyldan-mapped provider](../gyldan-mapped/README.md) now supplies external
+publication, prepared capacity, exact-extent seal dispatch and native protection.
+Shared provider suites run on both bindings; mapped records its native matrix.
+Engine/Shared journal and recovery composition remains separate work.
+See [API](dev-docs/API.md), the [phased plan](dev-docs/IMPLEMENTATION_PLAN.md)
 and [requirements](dev-docs/REQUIREMENTS.md).
 Executed checks are recorded in [validation](dev-docs/VALIDATION.md), with the
 heap-only [lifetime argument](dev-docs/HEAP_LIFETIME_ARGUMENT.md).

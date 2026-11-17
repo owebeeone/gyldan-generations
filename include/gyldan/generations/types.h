@@ -34,6 +34,14 @@ using HeapLockRefused = store::Fault<HeapLockRefusal>;
 enum class CommitState { open, published, abandoned };
 enum class WriterLocking { for_life, on_demand };
 enum class WriterHolding { held, not_held };
+enum class Sealing { unsealed, sealed };
+class Tier : public base::TypedNumber<Tier, std::uint16_t> {
+    friend struct base::NumberAccess;
+    explicit constexpr Tier(std::uint16_t value) : TypedNumber(value) {}
+    static constexpr Tier from_representation(std::uint16_t value) noexcept { return Tier(value); }
+public:
+    static constexpr Tier of(std::uint16_t value) noexcept { return Tier(value); }
+};
 
 namespace detail {
 inline constexpr std::uint64_t offset_limit = std::uint64_t{1} << 48;
