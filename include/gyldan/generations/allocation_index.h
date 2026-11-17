@@ -4,6 +4,7 @@
 
 namespace gyldan::generations {
 using AllocationMetadata = detail::AllocationHeader;
+
 // Process-private holder lookup. Prefix parsing belongs to generations, not
 // to a file provider. No address is persisted in this index.
 class AllocationIndex {
@@ -15,11 +16,13 @@ class AllocationIndex {
         : entries_(std::make_unique<std::atomic<AllocationMetadata *>[]>(
               static_cast<std::size_t>(detail::raw(capacity) / 8))),
           capacity_(capacity) {}
+
     void clear() noexcept {
         for (std::uint64_t i = 0; i < detail::raw(capacity_) / 8; ++i) {
             entries_[i].store(nullptr, std::memory_order_relaxed);
         }
     }
+
     void insert(base::ByteOffset offset, base::ByteCount size,
                 AllocationMetadata *header) noexcept {
         const auto first = detail::raw(offset) / 8;
@@ -28,6 +31,7 @@ class AllocationIndex {
             entries_[at].store(header, std::memory_order_release);
         }
     }
+
     AllocationMetadata *find(SegmentView view, base::ByteOffset offset) {
         const auto at = detail::raw(offset);
         if (at >= detail::raw(capacity_)) {

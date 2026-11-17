@@ -6,17 +6,21 @@ namespace g = gyldan::generations;
 namespace b = gyldan::base;
 using Word = b::Fixed<b::WireU64>;
 using Heap = g::GenerationStore<g::HeapSegments, g::HeapLock, g::Checking::checked>;
+
 void put_word(std::span<std::uint8_t> bytes, std::uint64_t value) {
     for (std::size_t i = bytes.size(); i != 0; --i) {
         bytes[i - 1] = static_cast<std::uint8_t>(value & 255);
         value >>= 8;
     }
 }
+
 template <std::size_t N> void rechecksum(std::array<std::uint8_t, N> &bytes) {
     put_word(std::span(bytes).subspan(184, 4),
              b::NumberAccess::raw(b::Crc32c::of(b::ByteView(bytes).first(184))));
 }
+
 struct ProbeFailure {};
+
 class CheckpointSpace : public g::HeapSegments {
     explicit CheckpointSpace(g::HeapSegments base) : HeapSegments(std::move(base)) {}
 
@@ -28,20 +32,24 @@ class CheckpointSpace : public g::HeapSegments {
     inline static unsigned preparations = 0;
     inline static std::optional<g::Checkpoint> begun, prior, next;
     inline static std::vector<g::UsedExtent> extents;
+
     static CheckpointSpace database(g::SegmentSize size = g::SegmentSize::standard()) {
         return CheckpointSpace(g::HeapSegments::database(size));
     }
+
     static g::SegmentView view(context *handle, g::SegmentNumber number) {
         if (refuse_view) {
             throw ProbeFailure{};
         }
         return HeapSegments::view(handle, number);
     }
+
     static void begin_generation(context *, const g::Checkpoint &base) {
         begun = base;
         dispatched = false;
         abandoned = false;
     }
+
     static void prepare_checkpoint(context *, const g::Checkpoint &base,
                                    const g::Checkpoint &candidate,
                                    std::span<const g::UsedExtent> used) {
@@ -53,9 +61,11 @@ class CheckpointSpace : public g::HeapSegments {
         next = candidate;
         extents.assign(used.begin(), used.end());
     }
+
     static void publication_succeeded(context *) noexcept {
         dispatched = true;
     }
+
     static void abandon_publication(context *) noexcept {
         abandoned = true;
         begun.reset();
@@ -64,7 +74,9 @@ class CheckpointSpace : public g::HeapSegments {
         extents.clear();
     }
 };
+
 static_assert(g::CheckpointProvider<CheckpointSpace>);
+
 TEST(Checkpoint, CanonicalRoundTripPreservesSnapshotWithoutOriginalDescriptorRead) {
     Heap store(g::SegmentSize::smallest());
     auto tx = store.begin();
@@ -97,6 +109,7 @@ TEST(Checkpoint, CanonicalRoundTripPreservesSnapshotWithoutOriginalDescriptorRea
     trailing.push_back(0);
     EXPECT_THROW(g::Checkpoint::decode(trailing), b::Damaged);
 }
+
 TEST(Checkpoint, ValidChecksumCannotAuthorizeImpossibleCoordinatesOrCapacity) {
     Heap store(g::SegmentSize::smallest());
     auto tx = store.begin();
@@ -124,6 +137,7 @@ TEST(Checkpoint, ValidChecksumCannotAuthorizeImpossibleCoordinatesOrCapacity) {
                                                                                       decoded)),
                  b::Damaged);
 }
+
 TEST(Checkpoint, ExplicitWriterResumeBindsValidatedBaseWithoutProviderAdmission) {
     using Store = g::GenerationStore<CheckpointSpace>;
     Store store(g::SegmentSize::smallest());
@@ -139,6 +153,7 @@ TEST(Checkpoint, ExplicitWriterResumeBindsValidatedBaseWithoutProviderAdmission)
     EXPECT_THROW(store.begin_from(original), g::InvalidUse);
     EXPECT_NO_THROW(store.begin());
 }
+
 TEST(Checkpoint, PublishedViewBindsCachedMetadataWithoutReadingLiveDescriptor) {
     using Store = g::GenerationStore<CheckpointSpace>;
     Store store(g::SegmentSize::smallest());
@@ -153,6 +168,7 @@ TEST(Checkpoint, PublishedViewBindsCachedMetadataWithoutReadingLiveDescriptor) {
     EXPECT_EQ(restored->snapshot().checkpoint(), original);
     EXPECT_EQ(restored->number(), store.latest().number());
 }
+
 TEST(Checkpoint, OriginPreparationIncludesFrontierAndRetriesFrozenCandidateBeforeHook) {
     using Store = g::GenerationStore<CheckpointSpace>;
     Store store(g::SegmentSize::smallest());
@@ -182,6 +198,7 @@ TEST(Checkpoint, OriginPreparationIncludesFrontierAndRetriesFrozenCandidateBefor
     EXPECT_EQ(CheckpointSpace::extents.back().end,
               published.snapshot().allocation_mark().next_free());
 }
+
 TEST(Checkpoint, WriterDestructionDiscardsPendingOriginsEvenWhenCommitOutlivesIt) {
     auto space = CheckpointSpace::database(g::SegmentSize::smallest());
     g::HeapLock::Name name;

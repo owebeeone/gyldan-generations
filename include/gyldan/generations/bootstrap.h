@@ -7,7 +7,8 @@ namespace gyldan::generations {
 // Builds the first descriptor in a private, writable image, before naming.
 // Pointer/publication encoding remains owned by generations.
 template <DatabaseSpace Space>
-void initialize_database_image(std::span<std::byte> image, std::span<std::byte> publication,
+void initialize_database_image(
+    std::span<std::byte> image, std::span<std::byte> publication,
     base::ByteOffset first = base::ByteOffset::at(detail::first_object)) {
     const auto offset = detail::raw(first) + sizeof(detail::AllocationHeader);
     if (image.size() < offset + sizeof(GenerationDescriptor) ||

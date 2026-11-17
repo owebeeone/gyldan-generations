@@ -15,8 +15,10 @@ class Checkpoint {
     GenerationDescriptor descriptor_;
     static constexpr std::uint64_t signature = 0x67796c63686b3031ULL;
     static constexpr std::size_t byte_count = 192;
+
     Checkpoint(PublicationAddress address, GenerationDescriptor descriptor) noexcept
         : address_(address), descriptor_(descriptor) {}
+
     static std::uint64_t word(base::ByteView bytes) noexcept {
         std::uint64_t result = 0;
         for (auto byte : bytes) {
@@ -24,12 +26,14 @@ class Checkpoint {
         }
         return result;
     }
+
     static void put(std::span<std::uint8_t> bytes, std::uint64_t value) noexcept {
         for (std::size_t i = bytes.size(); i != 0; --i) {
             bytes[i - 1] = static_cast<std::uint8_t>(value & 255);
             value >>= 8;
         }
     }
+
     static void pointer(std::uint64_t value, bool nullable, AllocationMark mark,
                         base::ByteCount size) {
         if (value == 0 && nullable) {
@@ -52,6 +56,7 @@ class Checkpoint {
     static constexpr base::ByteCount encoded_size() noexcept {
         return base::ByteCount::bytes(byte_count);
     }
+
     std::array<std::uint8_t, byte_count> encode() const noexcept {
         std::array<std::uint8_t, byte_count> bytes{};
         put(std::span(bytes).first(8), signature);
@@ -63,6 +68,7 @@ class Checkpoint {
             base::NumberAccess::raw(base::Crc32c::of(base::ByteView(bytes).first(184))));
         return bytes;
     }
+
     static Checkpoint decode(base::ByteView bytes) {
         if (bytes.size() < byte_count) {
             throw base::Damaged(base::Damage::cut_short);
@@ -98,15 +104,19 @@ class Checkpoint {
         }
         return Checkpoint(PublicationAddress::from_bytes(address), descriptor);
     }
+
     PublicationAddress address() const noexcept {
         return address_;
     }
+
     GenerationNumber generation() const noexcept {
         return descriptor_.number();
     }
+
     AllocationMark allocation_mark() const noexcept {
         return descriptor_.mark();
     }
+
     friend bool operator==(const Checkpoint &left, const Checkpoint &right) noexcept {
         return left.address_ == right.address_ && std::memcmp(&left.descriptor_, &right.descriptor_,
                                                               sizeof(GenerationDescriptor)) == 0;

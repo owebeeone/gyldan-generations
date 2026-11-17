@@ -6,7 +6,9 @@ namespace gyldan::generations::testing {
 // Provider-independent versions of the pointer/allocator/publication checks.
 // Native worlds prepare capacity before returning their store.
 template <class World> class ProviderModel : public ::testing::Test {};
+
 TYPED_TEST_SUITE_P(ProviderModel);
+
 TYPED_TEST_P(ProviderModel, CanonicalPointerAtomicsAndSpaceIdentity) {
     using S = typename TypeParam::store;
     using Space = typename S::space_type;
@@ -36,6 +38,7 @@ TYPED_TEST_P(ProviderModel, CanonicalPointerAtomicsAndSpaceIdentity) {
     auto alien = Pointer::at(other->space(), value.pointer.segment(), value.pointer.offset());
     EXPECT_NE(alien, value.pointer);
 }
+
 TYPED_TEST_P(ProviderModel, MaximumAlignmentRewindAndDeterministicReuse) {
     using S = typename TypeParam::store;
     using Space = typename S::space_type;
@@ -56,6 +59,7 @@ TYPED_TEST_P(ProviderModel, MaximumAlignmentRewindAndDeterministicReuse) {
     EXPECT_EQ(allocator.allocate(maximum, base::Alignment::bytes(4096)).pointer, first.pointer);
     EXPECT_EQ(allocator.allocate(maximum, base::Alignment::word()).pointer, second.pointer);
 }
+
 TYPED_TEST_P(ProviderModel, PublicationHookFailureRetainsOneFrozenCandidate) {
     using S = typename TypeParam::store;
     using Ref = typename S::template fixed_ref<ModelWord>;
@@ -78,6 +82,7 @@ TYPED_TEST_P(ProviderModel, PublicationHookFailureRetainsOneFrozenCandidate) {
     EXPECT_EQ(published.snapshot().allocation_mark(), mark);
     EXPECT_EQ(published.snapshot().generation(), old.snapshot().generation().next());
 }
+
 TYPED_TEST_P(ProviderModel, SnapshotPinAndConcurrentWholePublications) {
     using S = typename TypeParam::store;
     using Ref = typename S::template fixed_ref<ModelWord>;
@@ -111,6 +116,7 @@ TYPED_TEST_P(ProviderModel, SnapshotPinAndConcurrentWholePublications) {
     EXPECT_EQ(snapshot.template root<ModelWord>(RootSlot::at(0))->value.value(),
               base::NumberAccess::raw(number));
 }
+
 REGISTER_TYPED_TEST_SUITE_P(ProviderModel, CanonicalPointerAtomicsAndSpaceIdentity,
                             MaximumAlignmentRewindAndDeterministicReuse,
                             PublicationHookFailureRetainsOneFrozenCandidate,

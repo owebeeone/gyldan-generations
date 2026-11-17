@@ -18,31 +18,68 @@ using Word = b::Fixed<b::WireU64>;
 using Checked = g::GenerationStore<g::HeapSegments, g::HeapLock, g::Checking::checked>;
 using Unchecked = g::UncheckedHeapStore;
 using Worlds = ::testing::Types<s::BasicWorld<Checked>, s::BasicWorld<Unchecked>>;
-namespace gyldan::store::testing { INSTANTIATE_TYPED_TEST_SUITE_P(Heap, AllocationConformance, Worlds); }
-namespace gyldan::generations::testing { INSTANTIATE_TYPED_TEST_SUITE_P(Heap, GenerationModel, Worlds); }
-namespace gyldan::generations::testing { INSTANTIATE_TYPED_TEST_SUITE_P(Heap, ProviderModel, Worlds); }
 
-template<class Call> auto pointer_fault(Call&& call) {
+namespace gyldan::store::testing {
+INSTANTIATE_TYPED_TEST_SUITE_P(Heap, AllocationConformance, Worlds);
+}
+
+namespace gyldan::generations::testing {
+INSTANTIATE_TYPED_TEST_SUITE_P(Heap, GenerationModel, Worlds);
+}
+
+namespace gyldan::generations::testing {
+INSTANTIATE_TYPED_TEST_SUITE_P(Heap, ProviderModel, Worlds);
+}
+
+template <class Call> auto pointer_fault(Call &&call) {
     std::optional<g::PointerFault> result;
-    try { call(); } catch (const g::InvalidPointer& error) { result = error.fault(); }
+    try {
+        call();
+    } catch (const g::InvalidPointer &error) {
+        result = error.fault();
+    }
     return result;
 }
-template<class Call> auto reference_fault(Call&& call) {
+
+template <class Call> auto reference_fault(Call &&call) {
     std::optional<s::ReferenceFault> result;
-    try { call(); } catch (const s::InvalidReference& error) { result = error.fault(); }
+    try {
+        call();
+    } catch (const s::InvalidReference &error) {
+        result = error.fault();
+    }
     return result;
 }
-struct Tagged { static constexpr auto store_type = s::ObjectType::named("tagged"); Word value{}; };
-struct Different { static constexpr auto store_type = s::ObjectType::named("other"); Word value{}; };
-struct Larger { static constexpr auto store_type = Tagged::store_type; Word first{}, second{}; };
-template<class S> struct Link { Word value{}; typename S::template stored_fixed_ref<Link> next; };
+
+struct Tagged {
+    static constexpr auto store_type = s::ObjectType::named("tagged");
+    Word value{};
+};
+
+struct Different {
+    static constexpr auto store_type = s::ObjectType::named("other");
+    Word value{};
+};
+
+struct Larger {
+    static constexpr auto store_type = Tagged::store_type;
+    Word first{}, second{};
+};
+
+template <class S> struct Link {
+    Word value{};
+    typename S::template stored_fixed_ref<Link> next;
+};
+
 namespace gyldan::store {
-template<class S> struct ObjectLayout<Link<S>, S> : MemberLayout<Link<S>, S, &Link<S>::value, &Link<S>::next> {};
-}
+template <class S>
+struct ObjectLayout<Link<S>, S> : MemberLayout<Link<S>, S, &Link<S>::value, &Link<S>::next> {};
+} // namespace gyldan::store
 
 TEST(Pointer, CanonicalAtomicsIdentityAndSpaces) {
     auto space = g::HeapSegments::database(g::SegmentSize::smallest());
-    g::BumpAllocator<g::HeapSegments, g::Checking::checked> allocator(space, g::AllocationMark::start(), g::SegmentSize::smallest());
+    g::BumpAllocator<g::HeapSegments, g::Checking::checked> allocator(
+        space, g::AllocationMark::start(), g::SegmentSize::smallest());
     using Pointer = g::SegmentPtr<Word, g::HeapSegments, g::Checking::checked>;
     using Stored = g::StoredSegmentPtr<Word, g::HeapSegments, g::AnyTarget, g::Checking::checked>;
     auto target = allocator.create<Word>();
@@ -71,12 +108,26 @@ TEST(Pointer, CanonicalAtomicsIdentityAndSpaces) {
     EXPECT_EQ(pointer_fault([&] { holder.address->store(alien); }), g::PointerFault::other_space);
     EXPECT_EQ(holder.address->locate(), target.pointer);
     EXPECT_LT(Pointer::null(), target.pointer);
-    EXPECT_EQ(pointer_fault([&] { Pointer::at(space, g::SegmentNumber::first(), b::ByteOffset::zero()); }), g::PointerFault::offset_zero);
-    EXPECT_EQ(pointer_fault([&] { Pointer::at(space, g::SegmentNumber::first(), b::ByteOffset::at(std::uint64_t{1} << 48)); }), g::PointerFault::offset_too_large);
-    EXPECT_EQ(pointer_fault([&] { Pointer::from_address(reinterpret_cast<Word*>(&bytes)); }), g::PointerFault::address_in_no_segment);
-    EXPECT_EQ(pointer_fault([&] { static_cast<void>(*Pointer::null()); }), g::PointerFault::null_dereference);
-    EXPECT_EQ(pointer_fault([&] { Pointer::at(space, g::SegmentNumber::first(), b::ByteOffset::at(8)).get(); }), g::PointerFault::inside_headers);
-    EXPECT_EQ(pointer_fault([&] { Pointer::at(space, g::SegmentNumber::at(15), b::ByteOffset::at(8192)).get(); }), g::PointerFault::unknown_segment);
+    EXPECT_EQ(pointer_fault(
+                  [&] { Pointer::at(space, g::SegmentNumber::first(), b::ByteOffset::zero()); }),
+              g::PointerFault::offset_zero);
+    EXPECT_EQ(pointer_fault([&] {
+                  Pointer::at(space, g::SegmentNumber::first(),
+                              b::ByteOffset::at(std::uint64_t{1} << 48));
+              }),
+              g::PointerFault::offset_too_large);
+    EXPECT_EQ(pointer_fault([&] { Pointer::from_address(reinterpret_cast<Word *>(&bytes)); }),
+              g::PointerFault::address_in_no_segment);
+    EXPECT_EQ(pointer_fault([&] { static_cast<void>(*Pointer::null()); }),
+              g::PointerFault::null_dereference);
+    EXPECT_EQ(pointer_fault([&] {
+                  Pointer::at(space, g::SegmentNumber::first(), b::ByteOffset::at(8)).get();
+              }),
+              g::PointerFault::inside_headers);
+    EXPECT_EQ(pointer_fault([&] {
+                  Pointer::at(space, g::SegmentNumber::at(15), b::ByteOffset::at(8192)).get();
+              }),
+              g::PointerFault::unknown_segment);
 }
 
 TEST(Allocation, UniformMaximumRefusalsAndReplay) {
@@ -85,7 +136,10 @@ TEST(Allocation, UniformMaximumRefusalsAndReplay) {
         g::HeapSegments space(size);
         g::BumpAllocator<g::HeapSegments> alloc(space, g::AllocationMark::start(), size);
         const auto initial = alloc.mark();
-        EXPECT_THROW(alloc.allocate(b::ByteCount::bytes(b::NumberAccess::raw(alloc.largest_allocation()) + 1), b::Alignment::bytes(alignment)), s::AllocationRefused);
+        EXPECT_THROW(alloc.allocate(
+                         b::ByteCount::bytes(b::NumberAccess::raw(alloc.largest_allocation()) + 1),
+                         b::Alignment::bytes(alignment)),
+                     s::AllocationRefused);
         EXPECT_EQ(alloc.mark(), initial);
         EXPECT_FALSE(space.view(g::SegmentNumber::first()).is_known());
         auto bytes = alloc.allocate(alloc.largest_allocation(), b::Alignment::bytes(alignment));
@@ -101,7 +155,9 @@ TEST(Allocation, UniformMaximumRefusalsAndReplay) {
         EXPECT_EQ(alloc.used_ends().size(), 1U);
         EXPECT_EQ(again.address[0], std::byte{});
         EXPECT_EQ(again.address[b::NumberAccess::raw(alloc.largest_allocation()) - 1], std::byte{});
-        EXPECT_THROW(alloc.rewind(g::AllocationMark::at(g::SegmentNumber::first(), b::ByteOffset::at(4095))), g::InvalidUse);
+        EXPECT_THROW(
+            alloc.rewind(g::AllocationMark::at(g::SegmentNumber::first(), b::ByteOffset::at(4095))),
+            g::InvalidUse);
     }
 }
 
@@ -109,14 +165,19 @@ TEST(Generation, RootsSnapshotsPublicationFailureAndLifetime) {
     Checked store(g::SegmentSize::smallest());
     auto empty = store.latest();
     auto tx = store.begin();
-    auto value = Checked::fixed_ref<Tagged>::create(tx, [](auto& object) { object.value = std::uint64_t{19}; });
+    auto value = Checked::fixed_ref<Tagged>::create(
+        tx, [](auto &object) { object.value = std::uint64_t{19}; });
     tx.set_root(g::RootSlot::at(3), value.ref);
     auto lease = value.object;
     auto before = tx.mark();
-    EXPECT_THROW(store.publish(std::move(tx), [] {
-        const volatile bool refuse = true;
-        if (refuse) { throw std::runtime_error("hook"); }
-    }), std::runtime_error);
+    EXPECT_THROW(store.publish(std::move(tx),
+                               [] {
+                                   const volatile bool refuse = true;
+                                   if (refuse) {
+                                       throw std::runtime_error("hook");
+                                   }
+                               }),
+                 std::runtime_error);
     EXPECT_EQ(store.latest().number(), empty.number());
     const auto frozen = tx.mark();
     EXPECT_GT(frozen, before);
@@ -124,19 +185,23 @@ TEST(Generation, RootsSnapshotsPublicationFailureAndLifetime) {
     EXPECT_EQ(tx.mark(), frozen);
     EXPECT_EQ(value.ref.read(after)->value.value(), 19U);
     EXPECT_EQ(reference_fault([&] { value.ref.read(empty); }), s::ReferenceFault::no_object);
-    EXPECT_EQ(reference_fault([&] { lease.with_object([](auto&) {}); }), s::ReferenceFault::used_after_transaction);
+    EXPECT_EQ(reference_fault([&] { lease.with_object([](auto &) {}); }),
+              s::ReferenceFault::used_after_transaction);
     auto root = store.root(after, g::RootSlot::at(3)).template as<Tagged>();
     EXPECT_EQ(root, value.ref);
     auto writer = store.begin();
     EXPECT_EQ(reference_fault([&] { value.ref.write(writer); }), s::ReferenceFault::holder_not_own);
-    EXPECT_EQ(reference_fault([&] { value.ref.template as<Different>().read(after); }), s::ReferenceFault::other_type);
-    EXPECT_EQ(reference_fault([&] { value.ref.template as<Larger>().read(after); }), s::ReferenceFault::other_size);
+    EXPECT_EQ(reference_fault([&] { value.ref.template as<Different>().read(after); }),
+              s::ReferenceFault::other_type);
+    EXPECT_EQ(reference_fault([&] { value.ref.template as<Larger>().read(after); }),
+              s::ReferenceFault::other_size);
     auto copy = Checked::fixed_ref<Tagged>::copy(writer, *value.ref.read(after));
-    copy.object.with_object([](auto& object) { object.value = std::uint64_t{27}; });
+    copy.object.with_object([](auto &object) { object.value = std::uint64_t{27}; });
     auto newer = store.publish(std::move(writer));
     EXPECT_EQ(value.ref.read(after)->value.value(), 19U);
     EXPECT_EQ(copy.ref.read(newer)->value.value(), 27U);
-    auto held = g::Snapshot<g::HeapSegments, g::Checking::checked>::of(store.space(), after.snapshot().descriptor());
+    auto held = g::Snapshot<g::HeapSegments, g::Checking::checked>::of(
+        store.space(), after.snapshot().descriptor());
     EXPECT_EQ(held.roots(), after.snapshot().roots());
 }
 
@@ -146,7 +211,7 @@ TEST(Store, SelfReferencesCloneAndRollback) {
     auto tx = store.begin();
     auto first = Checked::fixed_ref<Node>::create(tx);
     auto second = Checked::fixed_ref<Node>::create(tx);
-    first.object.with_object([&](auto& object) { object.next.store(tx, second.ref); });
+    first.object.with_object([&](auto &object) { object.next.store(tx, second.ref); });
     auto copied = Checked::fixed_ref<Node>::copy(tx, *first.ref.read(tx));
     EXPECT_EQ(copied.ref.read(tx)->next.load(tx), second.ref);
     auto publication = store.publish(std::move(tx));
@@ -155,7 +220,8 @@ TEST(Store, SelfReferencesCloneAndRollback) {
     auto discard = Checked::fixed_ref<Tagged>::create(writer);
     writer.rewind(mark);
     EXPECT_EQ(reference_fault([&] { discard.ref.read(writer); }), s::ReferenceFault::no_object);
-    EXPECT_EQ(reference_fault([&] { discard.object.with_object([](auto&) {}); }), s::ReferenceFault::used_after_transaction);
+    EXPECT_EQ(reference_fault([&] { discard.object.with_object([](auto &) {}); }),
+              s::ReferenceFault::used_after_transaction);
     store.abandon(std::move(writer));
     EXPECT_EQ(first.ref.read(publication)->next.load(publication), second.ref);
     EXPECT_EQ(first.ref.read(publication)->next.read(publication), second.ref.read(publication));
@@ -167,31 +233,49 @@ TEST(Store, SuccessfulReadsAllocateNothing) {
     auto value = Checked::fixed_ref<Tagged>::create(tx);
     auto view = store.publish(std::move(tx));
     begin_allocation_probe();
-    const Tagged* found = nullptr;
-    for (int attempt = 0; attempt < 1000; ++attempt) { found = value.ref.read(view); }
+    const Tagged *found = nullptr;
+    for (int attempt = 0; attempt < 1000; ++attempt) {
+        found = value.ref.read(view);
+    }
     auto count = end_allocation_probe();
     EXPECT_NE(found, nullptr);
     EXPECT_EQ(b::NumberAccess::raw(count), 0U);
 }
 
 struct ProviderFailure {};
+
 class FaultSpace : public g::HeapSegments {
     explicit FaultSpace(g::HeapSegments base) : HeapSegments(std::move(base)) {}
-public:
+
+  public:
     inline static bool refuse_view = false;
     inline static bool refuse_prepare = false;
     inline static bool refuse_create = false;
     using HeapSegments::HeapSegments;
-    static FaultSpace database(g::SegmentSize size = g::SegmentSize::standard()) { return FaultSpace(g::HeapSegments::database(size)); }
-    static g::SegmentView view(context* handle, g::SegmentNumber number) {
-        if (refuse_view) { throw ProviderFailure{}; }
+
+    static FaultSpace database(g::SegmentSize size = g::SegmentSize::standard()) {
+        return FaultSpace(g::HeapSegments::database(size));
+    }
+
+    static g::SegmentView view(context *handle, g::SegmentNumber number) {
+        if (refuse_view) {
+            throw ProviderFailure{};
+        }
         return HeapSegments::view(handle, number);
     }
-    static g::SegmentView create(context* handle, g::SegmentNumber number, g::SegmentSize size) {
-        if (refuse_create) { throw ProviderFailure{}; }
+
+    static g::SegmentView create(context *handle, g::SegmentNumber number, g::SegmentSize size) {
+        if (refuse_create) {
+            throw ProviderFailure{};
+        }
         return HeapSegments::create(handle, number, size);
     }
-    static void prepare_publication(context*) { if (refuse_prepare) { throw ProviderFailure{}; } }
+
+    static void prepare_publication(context *) {
+        if (refuse_prepare) {
+            throw ProviderFailure{};
+        }
+    }
 };
 
 TEST(Provider, BothPoliciesPropagateAdmissionFailureAndRetryPreparation) {
@@ -264,7 +348,11 @@ TEST(Writer, LockModesBorrowedUnnameableLockAndMisuse) {
     EXPECT_THROW(tx.allocate(b::ByteCount::bytes(8), b::Alignment::word()), g::InvalidUse);
     writer.release();
     EXPECT_THROW(writer.release(), g::InvalidUse);
-    struct Unnameable { Unnameable() = default; } borrowed;
+
+    struct Unnameable {
+        Unnameable() = default;
+    } borrowed;
+
     g::Writer<g::HeapSegments, Unnameable> other(space, borrowed, g::SegmentSize::smallest());
     auto open = other.begin();
     open.publish();
@@ -274,21 +362,23 @@ TEST(Generation, DamagedDescriptorsAndIndependentSpaces) {
     auto space = g::HeapSegments::database(g::SegmentSize::smallest());
     using Snap = g::Snapshot<g::HeapSegments>;
     auto good = Snap::latest(space);
-    auto& publication = g::HeapSegments::publication(space.context_handle());
+    auto &publication = g::HeapSegments::publication(space.context_handle());
     publication.store(0, std::memory_order_release);
     EXPECT_THROW(Snap::latest(space), b::Damaged);
     publication.store(g::detail::wire(std::uint64_t{77} << 48), std::memory_order_release);
     EXPECT_THROW(Snap::latest(space), b::Damaged);
-    publication.store(g::detail::wire(g::detail::PointerAccess::word(good.descriptor())), std::memory_order_release);
+    publication.store(g::detail::wire(g::detail::PointerAccess::word(good.descriptor())),
+                      std::memory_order_release);
     g::HeapLock::Name name;
     g::Writer writer(space, name, g::SegmentSize::smallest());
     auto tx = writer.begin();
     auto zeros = tx.allocate(b::ByteCount::of<g::GenerationDescriptor>(), b::Alignment::word());
     EXPECT_THROW(Snap::of(space, zeros.pointer.template as<g::GenerationDescriptor>()), b::Damaged);
-    auto& bad = publication;
+    auto &bad = publication;
     bad.store(0, std::memory_order_release);
     EXPECT_THROW(tx.publish(), g::InvalidUse);
-    bad.store(g::detail::wire(g::detail::PointerAccess::word(good.descriptor())), std::memory_order_release);
+    bad.store(g::detail::wire(g::detail::PointerAccess::word(good.descriptor())),
+              std::memory_order_release);
     tx.abandon();
     auto foreign = g::HeapSegments::database(g::SegmentSize::smallest());
     EXPECT_THROW(Snap::of(foreign, good.descriptor()), b::Damaged);
@@ -304,7 +394,10 @@ TEST(Allocation, RollbackUsedEndsRetainedSegmentsAndFreshZeroes) {
     auto second = Bytes::allocate(writer, b::ByteCount::bytes(45000), b::Alignment::word());
     auto second_location = second.ref.location();
     auto physical_second = store.space().view(second_location.segment()).base();
-    second.object.with_bytes([](auto bytes) { bytes.front() = std::byte{99}; bytes.back() = std::byte{99}; });
+    second.object.with_bytes([](auto bytes) {
+        bytes.front() = std::byte{99};
+        bytes.back() = std::byte{99};
+    });
     EXPECT_EQ(writer.used_ends().at(first.ref.location().segment()), partial.next_free());
     writer.rewind(initial);
     EXPECT_EQ(writer.used_ends().size(), 1U);
@@ -329,7 +422,8 @@ TEST(Generation, SnapshotPinsSpaceAndReadersSeeWholePublishedRoots) {
     EXPECT_EQ(snapshot.resolve(snapshot.descriptor())->number(), g::GenerationNumber::first());
     Checked store(g::SegmentSize::smallest());
     auto first = store.begin();
-    auto initial = Checked::fixed_ref<Tagged>::create(first, [](auto& object) { object.value = std::uint64_t{1}; });
+    auto initial = Checked::fixed_ref<Tagged>::create(
+        first, [](auto &object) { object.value = std::uint64_t{1}; });
     first.set_root(g::RootSlot::at(0), initial.ref);
     store.publish(std::move(first));
     std::atomic<bool> finished{false};
@@ -338,12 +432,15 @@ TEST(Generation, SnapshotPinsSpaceAndReadersSeeWholePublishedRoots) {
         while (!finished.load(std::memory_order_acquire)) {
             auto view = store.latest();
             auto ref = store.root(view, g::RootSlot::at(0)).template as<Tagged>();
-            if (ref.read(view)->value.value() == 0) { correct.store(false); }
+            if (ref.read(view)->value.value() == 0) {
+                correct.store(false);
+            }
         }
     });
     for (std::uint64_t value = 2; value < 70; ++value) {
         auto tx = store.begin();
-        auto current = Checked::fixed_ref<Tagged>::create(tx, [&](auto& object) { object.value = value; });
+        auto current =
+            Checked::fixed_ref<Tagged>::create(tx, [&](auto &object) { object.value = value; });
         tx.set_root(g::RootSlot::at(0), current.ref);
         store.publish(std::move(tx));
     }
@@ -363,10 +460,17 @@ TEST(Store, HolderOwnershipCrossSpaceAndPreparedFields) {
     auto prepare = holder.object.slot(&Link<Checked>::next).prepare(target.ref);
     std::move(prepare).install();
     EXPECT_EQ(holder.ref.read(tx)->next.load(tx), target.ref);
-    EXPECT_EQ(reference_fault([&] { holder.object.with_object([&](auto& object) { object.next.store(tx, foreign.ref); }); }), s::ReferenceFault::wrong_transaction);
+    EXPECT_EQ(reference_fault([&] {
+                  holder.object.with_object(
+                      [&](auto &object) { object.next.store(tx, foreign.ref); });
+              }),
+              s::ReferenceFault::wrong_transaction);
     auto snapshot = store.publish(std::move(tx));
     auto writer = store.begin();
-    EXPECT_EQ(reference_fault([&] { const_cast<Link<Checked>*>(holder.ref.read(snapshot))->next.clear(writer); }), s::ReferenceFault::holder_not_own);
+    EXPECT_EQ(reference_fault([&] {
+                  const_cast<Link<Checked> *>(holder.ref.read(snapshot))->next.clear(writer);
+              }),
+              s::ReferenceFault::holder_not_own);
     EXPECT_EQ(holder.ref.read(snapshot)->next.load(snapshot), target.ref);
     store.abandon(std::move(writer));
     other.abandon(std::move(foreign_tx));
@@ -375,12 +479,12 @@ TEST(Store, HolderOwnershipCrossSpaceAndPreparedFields) {
 TEST(Store, ScalarLeasesUseCallbacksWithoutMemberSlots) {
     s::PlainStore base;
     auto plain = base.begin();
-    auto a = s::PlainStore::fixed_ref<int>::create(plain, [](int& value) { value = 4; });
+    auto a = s::PlainStore::fixed_ref<int>::create(plain, [](int &value) { value = 4; });
     EXPECT_EQ(*a.ref.read(plain), 4);
     Checked store;
     auto tx = store.begin();
-    auto value = Checked::fixed_ref<int>::create(tx, [](int& object) { object = 9; });
-    value.object.with_object([](int& object) { object = 11; });
+    auto value = Checked::fixed_ref<int>::create(tx, [](int &object) { object = 9; });
+    value.object.with_object([](int &object) { object = 11; });
     EXPECT_EQ(*value.ref.read(tx), 11);
 }
 
@@ -388,28 +492,37 @@ TEST(Generation, EmptyCommitOnlyAllocatesDescriptorAndCanonicalReplayMatches) {
     auto replay = [](bool speculate) {
         Checked store(g::SegmentSize::smallest());
         std::map<g::SegmentNumber, b::ByteOffset> retained;
-        retained.emplace(g::SegmentNumber::control(), b::ByteOffset::at(4096 + 64 + sizeof(g::GenerationDescriptor)));
+        retained.emplace(g::SegmentNumber::control(),
+                         b::ByteOffset::at(4096 + 64 + sizeof(g::GenerationDescriptor)));
         auto first = store.begin();
         auto start = first.mark();
         auto empty = store.publish(std::move(first));
-        EXPECT_EQ(b::NumberAccess::raw(first.mark().next_free()) - b::NumberAccess::raw(start.next_free()), sizeof(g::GenerationDescriptor) + 64);
+        EXPECT_EQ(b::NumberAccess::raw(first.mark().next_free()) -
+                      b::NumberAccess::raw(start.next_free()),
+                  sizeof(g::GenerationDescriptor) + 64);
         EXPECT_EQ(empty.snapshot().previous().get()->number(), g::GenerationNumber::first());
         retained.insert_or_assign(first.mark().segment(), first.mark().next_free());
         for (std::uint64_t transaction = 0; transaction < 4; ++transaction) {
             if (speculate) {
                 auto discarded = store.begin();
                 for (int allocation = 0; allocation < 20; ++allocation) {
-                    Checked::fixed_ref<std::byte>::allocate(discarded, b::ByteCount::bytes(12000), b::Alignment::bytes(64));
+                    Checked::fixed_ref<std::byte>::allocate(discarded, b::ByteCount::bytes(12000),
+                                                            b::Alignment::bytes(64));
                 }
                 store.abandon(std::move(discarded));
             }
             auto tx = store.begin();
             for (std::uint64_t value = 0; value < 6; ++value) {
-                auto allocation = Checked::fixed_ref<std::byte>::allocate(tx, b::ByteCount::bytes(4000), b::Alignment::bytes(64));
-                allocation.object.with_bytes([&](auto bytes) { bytes.front() = static_cast<std::byte>(value + transaction); });
+                auto allocation = Checked::fixed_ref<std::byte>::allocate(
+                    tx, b::ByteCount::bytes(4000), b::Alignment::bytes(64));
+                allocation.object.with_bytes([&](auto bytes) {
+                    bytes.front() = static_cast<std::byte>(value + transaction);
+                });
             }
             store.publish(std::move(tx));
-            for (auto [number, end] : tx.used_ends()) { retained.insert_or_assign(number, end); }
+            for (auto [number, end] : tx.used_ends()) {
+                retained.insert_or_assign(number, end);
+            }
         }
         std::vector<std::byte> bytes;
         for (auto [segment, end] : retained) {
@@ -422,16 +535,26 @@ TEST(Generation, EmptyCommitOnlyAllocatesDescriptorAndCanonicalReplayMatches) {
 }
 
 struct RefuseTarget {
-    template<class T> static constexpr void require_type() { static_assert(!std::same_as<T, void>); }
-    template<class Space> static void check(typename Space::context*, g::SegmentNumber, g::SegmentNumber, b::ByteOffset, b::ByteCount) {
+    template <class T> static constexpr void require_type() {
+        static_assert(!std::same_as<T, void>);
+    }
+
+    template <class Space>
+    static void check(typename Space::context *, g::SegmentNumber, g::SegmentNumber, b::ByteOffset,
+                      b::ByteCount) {
         const volatile bool refuse = true;
-        if (refuse) { throw ProviderFailure{}; }
+        if (refuse) {
+            throw ProviderFailure{};
+        }
     }
 };
+
 TEST(Pointer, RuleFailuresAndCompareExchangeLeaveWordUnchanged) {
     auto space = g::HeapSegments::database(g::SegmentSize::smallest());
-    g::BumpAllocator<g::HeapSegments, g::Checking::checked> allocator(space, g::AllocationMark::start(), g::SegmentSize::smallest());
-    using RulePointer = g::StoredSegmentPtr<Word, g::HeapSegments, RefuseTarget, g::Checking::checked>;
+    g::BumpAllocator<g::HeapSegments, g::Checking::checked> allocator(
+        space, g::AllocationMark::start(), g::SegmentSize::smallest());
+    using RulePointer =
+        g::StoredSegmentPtr<Word, g::HeapSegments, RefuseTarget, g::Checking::checked>;
     auto holder = allocator.create<RulePointer>();
     auto target = allocator.create<Word>();
     EXPECT_THROW(holder.address->store(target.pointer), ProviderFailure);
@@ -439,7 +562,8 @@ TEST(Pointer, RuleFailuresAndCompareExchangeLeaveWordUnchanged) {
     auto expected = target.pointer;
     EXPECT_THROW(holder.address->compare_exchange(expected, target.pointer), ProviderFailure);
     EXPECT_TRUE(holder.address->locate().is_null());
-    using Permissive = g::StoredSegmentPtr<Word, g::HeapSegments, RefuseTarget, g::Checking::unchecked>;
+    using Permissive =
+        g::StoredSegmentPtr<Word, g::HeapSegments, RefuseTarget, g::Checking::unchecked>;
     auto unchecked = allocator.create<Permissive>();
     unchecked.address->store(target.pointer);
     EXPECT_EQ(unchecked.address->load(), target.address);
@@ -454,10 +578,15 @@ TEST(Provider, SegmentSizesAndDuplicateCreation) {
     EXPECT_FALSE(g::SegmentSize::allows(b::ByteCount::bytes(65537)));
     EXPECT_THROW(g::SegmentSize::of(b::ByteCount::zero()), g::InvalidUse);
     g::HeapSegments space(g::SegmentSize::smallest());
-    EXPECT_THROW(g::HeapSegments::create(space.context_handle(), g::SegmentNumber::first(), g::SegmentSize::standard()), g::SegmentRefused);
+    EXPECT_THROW(g::HeapSegments::create(space.context_handle(), g::SegmentNumber::first(),
+                                         g::SegmentSize::standard()),
+                 g::SegmentRefused);
     EXPECT_FALSE(space.view(g::SegmentNumber::first()).is_known());
-    g::HeapSegments::create(space.context_handle(), g::SegmentNumber::first(), g::SegmentSize::smallest());
-    EXPECT_THROW(g::HeapSegments::create(space.context_handle(), g::SegmentNumber::first(), g::SegmentSize::smallest()), g::SegmentRefused);
+    g::HeapSegments::create(space.context_handle(), g::SegmentNumber::first(),
+                            g::SegmentSize::smallest());
+    EXPECT_THROW(g::HeapSegments::create(space.context_handle(), g::SegmentNumber::first(),
+                                         g::SegmentSize::smallest()),
+                 g::SegmentRefused);
     EXPECT_THROW(g::RootSlot::at(16), g::InvalidUse);
     EXPECT_EQ(g::RootSlot::every().size(), 16U);
     EXPECT_FALSE(Checked::sealing_supported);
@@ -470,11 +599,12 @@ TEST(Store, EarlierOwnedObjectRemainsWritableAfterRollover) {
     auto tx = store.begin();
     auto first = Checked::fixed_ref<Tagged>::create(tx);
     for (int index = 0; index < 2; ++index) {
-        Checked::fixed_ref<std::byte>::allocate(tx, b::ByteCount::bytes(45000), b::Alignment::word());
+        Checked::fixed_ref<std::byte>::allocate(tx, b::ByteCount::bytes(45000),
+                                                b::Alignment::word());
     }
     EXPECT_GT(tx.mark().segment(), first.ref.location().segment());
-    first.object.with_object([](auto& object) { object.value = std::uint64_t{92}; });
-    first.ref.write(tx).with_object([](auto& object) { object.value = std::uint64_t{93}; });
+    first.object.with_object([](auto &object) { object.value = std::uint64_t{92}; });
+    first.ref.write(tx).with_object([](auto &object) { object.value = std::uint64_t{93}; });
     auto snapshot = store.publish(std::move(tx));
     EXPECT_EQ(first.ref.read(snapshot)->value.value(), 93U);
 }
@@ -482,31 +612,40 @@ TEST(Store, EarlierOwnedObjectRemainsWritableAfterRollover) {
 TEST(Generation, DescriptorHasCanonicalWordsAndOpaqueRoots) {
     Checked store(g::SegmentSize::smallest());
     auto initial = store.latest();
-    const auto* bytes = reinterpret_cast<const std::byte*>(initial.snapshot().descriptor().get());
+    const auto *bytes = reinterpret_cast<const std::byte *>(initial.snapshot().descriptor().get());
     EXPECT_EQ(bytes[0], std::byte{'g'});
-    for (std::size_t index = 8; index < 15; ++index) { EXPECT_EQ(bytes[index], std::byte{}); }
+    for (std::size_t index = 8; index < 15; ++index) {
+        EXPECT_EQ(bytes[index], std::byte{});
+    }
     EXPECT_EQ(bytes[15], std::byte{1});
-    for (auto slot : g::RootSlot::every()) { EXPECT_TRUE(initial.snapshot().root(slot).is_null()); }
+    for (auto slot : g::RootSlot::every()) {
+        EXPECT_TRUE(initial.snapshot().root(slot).is_null());
+    }
     auto tx = store.begin();
     auto value = Checked::fixed_ref<Tagged>::create(tx);
     tx.set_root(g::RootSlot::at(7), value.ref);
     auto after = store.publish(std::move(tx));
-    EXPECT_EQ(after.snapshot().root(g::RootSlot::at(7)), value.ref.location().template as<std::byte>());
+    EXPECT_EQ(after.snapshot().root(g::RootSlot::at(7)),
+              value.ref.location().template as<std::byte>());
 }
 
 struct Immovable {
     Word value;
+
     Immovable() noexcept : value{} {}
-    Immovable(const Immovable&) = delete;
-    Immovable(Immovable&&) = delete;
-    Immovable& operator=(const Immovable&) = default;
-    Immovable& operator=(Immovable&&) = delete;
+
+    Immovable(const Immovable &) = delete;
+    Immovable(Immovable &&) = delete;
+    Immovable &operator=(const Immovable &) = default;
+    Immovable &operator=(Immovable &&) = delete;
 };
+
 TEST(Store, NonImplicitLifetimeCopyStartsTargetObject) {
     static_assert(b::StoreObject<Immovable> && std::is_trivially_copyable_v<Immovable>);
     Checked store;
     auto tx = store.begin();
-    auto first = Checked::fixed_ref<Immovable>::create(tx, [](auto& object) { object.value = std::uint64_t{103}; });
+    auto first = Checked::fixed_ref<Immovable>::create(
+        tx, [](auto &object) { object.value = std::uint64_t{103}; });
     auto copied = Checked::fixed_ref<Immovable>::copy(tx, *first.ref.read(tx));
     EXPECT_NE(first.ref.read(tx), copied.ref.read(tx));
     EXPECT_EQ(copied.ref.read(tx)->value.value(), 103U);
