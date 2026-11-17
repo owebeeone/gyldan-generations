@@ -30,6 +30,9 @@ public:
         return result;
     }
     constexpr bool is_known() const noexcept { return base_ != nullptr; }
+    constexpr SegmentView body_start(base::ByteOffset first) const noexcept {
+        auto result = *this; result.first_ = first; return result;
+    }
     constexpr SegmentView metadata(SegmentNumber number, Tier tier, SegmentSize capacity,
         Sealing sealing = Sealing::unsealed, std::optional<GenerationNumber> sealed_by = {}) const noexcept {
         auto result = *this;

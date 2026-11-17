@@ -7,8 +7,9 @@ namespace gyldan::generations {
 // Builds the first descriptor in a private, writable image, before naming.
 // Pointer/publication encoding remains owned by generations.
 template <DatabaseSpace Space>
-void initialize_database_image(std::span<std::byte> image, std::span<std::byte> publication) {
-    constexpr auto offset = detail::first_object + sizeof(detail::AllocationHeader);
+void initialize_database_image(std::span<std::byte> image, std::span<std::byte> publication,
+    base::ByteOffset first = base::ByteOffset::at(detail::first_object)) {
+    const auto offset = detail::raw(first) + sizeof(detail::AllocationHeader);
     if (image.size() < offset + sizeof(GenerationDescriptor) ||
         publication.size() != sizeof(std::uint64_t)) {
         throw InvalidUse(UsageFault::invalid_segment_size);
@@ -23,7 +24,7 @@ void initialize_database_image(std::span<std::byte> image, std::span<std::byte> 
     descriptor.initialize(GenerationNumber::first(),
                           SegmentPtr<GenerationDescriptor, Space>::null(), AllocationMark::start(),
                           RootValues<Space>{});
-    std::memcpy(image.data() + detail::first_object, &header, sizeof(header));
+    std::memcpy(image.data() + detail::raw(first), &header, sizeof(header));
     std::memcpy(image.data() + offset, &descriptor, sizeof(descriptor));
     const auto encoded = detail::wire(offset);
     std::memcpy(publication.data(), &encoded, sizeof(encoded));

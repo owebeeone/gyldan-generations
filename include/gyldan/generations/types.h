@@ -35,6 +35,21 @@ enum class CommitState { open, published, abandoned };
 enum class WriterLocking { for_life, on_demand };
 enum class WriterHolding { held, not_held };
 enum class Sealing { unsealed, sealed };
+// Canonical descriptor address. Providers may copy these bytes but the
+// segment/offset interpretation remains owned by generations.
+class PublicationAddress {
+    std::array<std::uint8_t, 8> bytes_{};
+public:
+    static constexpr PublicationAddress from_bytes(std::array<std::uint8_t, 8> bytes) noexcept {
+        PublicationAddress result; result.bytes_ = bytes; return result;
+    }
+    constexpr const auto& bytes() const noexcept { return bytes_; }
+    constexpr bool is_null() const noexcept {
+        for (auto byte : bytes_) { if (byte != 0) { return false; } }
+        return true;
+    }
+    friend constexpr bool operator==(const PublicationAddress&, const PublicationAddress&) = default;
+};
 class Tier : public base::TypedNumber<Tier, std::uint16_t> {
     friend struct base::NumberAccess;
     explicit constexpr Tier(std::uint16_t value) : TypedNumber(value) {}

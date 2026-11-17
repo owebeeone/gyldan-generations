@@ -114,7 +114,8 @@ template<class T, SegmentSpace Space, class Rule = AnyTarget, Checking Check = d
     auto home() const {
         auto found = Space::locate(this);
         if constexpr (Check == Checking::checked) {
-            if (!found || detail::raw(found->offset) < detail::first_object) { throw InvalidPointer(PointerFault::pointer_in_no_segment); }
+            if (!found) { throw InvalidPointer(PointerFault::pointer_in_no_segment); }
+            if (found->offset < Space::view(found->space, found->segment).first_object()) { throw InvalidPointer(PointerFault::pointer_in_no_segment); }
         }
         return found;
     }

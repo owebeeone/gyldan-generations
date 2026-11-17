@@ -37,7 +37,7 @@ public:
         friend class GenerationStore;
         Self* owner_;
         Snapshot<Space, Check> snapshot_;
-        published(Self* owner, Snapshot<Space, Check> snapshot) : owner_(owner), snapshot_(std::move(snapshot)) {}
+        published(Self* owner, Snapshot<Space, Check> snapshot) noexcept : owner_(owner), snapshot_(std::move(snapshot)) {}
     public:
         using store_type = Self;
         Self& owner() const noexcept { return *owner_; }
@@ -103,7 +103,8 @@ public:
     template<class Hook> published publish(transaction&& tx, Hook&& hook) {
         check_owner(tx);
         tx.commit_.publish(std::forward<Hook>(hook));
-        return latest();
+        static_assert(std::is_nothrow_copy_constructible_v<Snapshot<Space, Check>>);
+        return published(this, tx.commit_.publication_result());
     }
     void abandon(transaction&& tx) { check_owner(tx); tx.commit_.abandon(); }
     Space& space() noexcept { return space_; }
@@ -133,7 +134,7 @@ private:
         auto view = Space::view(detail::PointerAccess::context(location), location.segment());
         const auto offset = detail::raw(location.offset());
         const auto end = detail::raw(view.end());
-        if (!view.is_known() || offset < detail::first_object + sizeof(detail::AllocationHeader) || offset >= end || offset % 8 != 0) {
+        if (!view.is_known() || offset < detail::raw(view.first_object()) + sizeof(detail::AllocationHeader) || offset >= end || offset % 8 != 0) {
             throw store::InvalidReference(store::ReferenceFault::no_object);
         }
         auto* metadata = std::launder(reinterpret_cast<detail::AllocationHeader*>(view.base() + offset - sizeof(detail::AllocationHeader)));

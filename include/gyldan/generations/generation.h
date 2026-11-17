@@ -48,7 +48,19 @@ public:
         return from_pin(std::move(pin), detail::PointerAccess::make<GenerationDescriptor, Space, Check>(space.context_handle(), word));
     }
     static Snapshot of(const Space& space, SegmentPtr<GenerationDescriptor, Space, Check> descriptor) { return from_pin(space.pin(), descriptor); }
+    static Snapshot prepared(const Space& space, SegmentPtr<GenerationDescriptor, Space, Check> descriptor) {
+        return read_pin(space.pin(), descriptor, false);
+    }
+    static Snapshot at_address(const Space& space, PublicationAddress address) {
+        std::uint64_t word = 0;
+        for (auto byte : address.bytes()) { word = (word << 8) | byte; }
+        return from_pin(space.pin(), detail::PointerAccess::make<GenerationDescriptor, Space, Check>(space.context_handle(), word));
+    }
     static Snapshot from_pin(std::shared_ptr<typename Space::context> pin, SegmentPtr<GenerationDescriptor, Space, Check> descriptor) {
+        return read_pin(std::move(pin), descriptor, true);
+    }
+private:
+    static Snapshot read_pin(std::shared_ptr<typename Space::context> pin, SegmentPtr<GenerationDescriptor, Space, Check> descriptor, bool observe) {
         if (descriptor.is_null()) { throw base::Damaged(base::Damage::missing); }
         if (detail::PointerAccess::context(descriptor) != pin.get()) { throw base::Damaged(base::Damage::invalid_value); }
         // Provider view exceptions propagate unchanged. Validate bytes regardless of pointer policy.
@@ -65,9 +77,16 @@ public:
         Snapshot result(std::move(pin), descriptor, decoded);
         if constexpr (requires { Space::observe_snapshot(result.context_handle(), result.allocation_mark()); }) {
             static_assert(noexcept(Space::observe_snapshot(result.context_handle(), result.allocation_mark())));
-            Space::observe_snapshot(result.context_handle(), result.allocation_mark());
+            if (observe) { Space::observe_snapshot(result.context_handle(), result.allocation_mark()); }
         }
         return result;
+    }
+public:
+    PublicationAddress address() const noexcept {
+        std::array<std::uint8_t, 8> bytes{};
+        auto word = detail::PointerAccess::word(descriptor_);
+        for (std::size_t i = bytes.size(); i != 0; --i) { bytes[i - 1] = static_cast<std::uint8_t>(word & 255); word >>= 8; }
+        return PublicationAddress::from_bytes(bytes);
     }
     auto descriptor() const noexcept { return descriptor_; }
     auto previous() const noexcept { return previous_; }

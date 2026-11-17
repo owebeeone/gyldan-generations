@@ -218,6 +218,29 @@ TEST(Provider, BothPoliciesPropagateAdmissionFailureAndRetryPreparation) {
     EXPECT_NE(made.ref.read(snapshot), nullptr);
 }
 
+TEST(Provider, PublicationReturnsPreparedViewWithoutPostHookAdmission) {
+    using S = g::GenerationStore<FaultSpace>;
+    S store(g::SegmentSize::smallest());
+    auto tx = store.begin();
+    const auto number = tx.number();
+    auto made = S::fixed_ref<Tagged>::create(tx);
+    const auto slot = g::RootSlot::at(3);
+    tx.set_root(slot, made.ref);
+    std::optional<S::published> result;
+    unsigned calls = 0;
+    EXPECT_NO_THROW(result.emplace(store.publish(std::move(tx), [&] {
+        ++calls;
+        FaultSpace::refuse_view = true;
+    })));
+    EXPECT_EQ(calls, 1U);
+    EXPECT_THROW(store.latest(), ProviderFailure);
+    FaultSpace::refuse_view = false;
+    ASSERT_TRUE(result.has_value());
+    EXPECT_EQ(result->number(), number);
+    EXPECT_EQ(store.root(*result, slot), made.ref.template as<std::byte>());
+    EXPECT_NE(made.ref.read(*result), nullptr);
+}
+
 TEST(Writer, LockModesBorrowedUnnameableLockAndMisuse) {
     auto space = g::HeapSegments::database(g::SegmentSize::smallest());
     g::HeapLock::Name name;

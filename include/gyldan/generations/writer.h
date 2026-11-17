@@ -22,6 +22,7 @@ template<class Space, Checking Check> struct CommitData {
     bool frozen = false;
     std::vector<FrozenExtent> frozen_extents;
     SegmentPtr<GenerationDescriptor, Space, Check> candidate;
+    std::optional<Snapshot<Space, Check>> prepared_snapshot;
     CommitData(Space selected, Snapshot<Space, Check> previous, SegmentSize capacity)
         : space(std::move(selected)), base(std::move(previous)), allocator(space, base.allocation_mark(), capacity), roots(base.roots()) {}
     GenerationNumber generation() const { return base.generation().next(); }
@@ -69,6 +70,7 @@ public:
         GenerationNumber generation() const { return data_->generation(); }
         AllocationMark mark() const noexcept { return data_->allocator.mark(); }
         const auto& used_ends() const noexcept { return data_->allocator.used_ends(); }
+        const Snapshot<Space, Check>& publication_result() const noexcept { return *data_->prepared_snapshot; }
         Allocation<std::byte, Space, Check> allocate(base::ByteCount bytes, base::Alignment alignment) {
             data_->require_mutable();
             return data_->allocator.allocate(bytes, alignment, generation());
@@ -147,6 +149,10 @@ public:
                 }
                 data_->frozen = true;
             }
+            if (!data_->prepared_snapshot) { data_->prepared_snapshot.emplace(Snapshot<Space, Check>::prepared(data_->space, data_->candidate)); }
+            if constexpr (requires { Space::prepare_head(space, data_->prepared_snapshot->address(), generation()); }) {
+                Space::prepare_head(space, data_->prepared_snapshot->address(), generation());
+            }
             // Any provider must complete fallible revocation before this hook.
             // Heap has no OS protection to revoke. Sealing dispatch is deferred.
             if constexpr (requires { Space::prepare_publication(space, generation(), mark(), std::span<const FrozenExtent>(data_->frozen_extents)); }) {
@@ -204,7 +210,10 @@ public:
     Commit begin() {
         if (has_open()) { throw InvalidUse(UsageFault::commit_already_open); }
         if (holding() == WriterHolding::not_held) { throw InvalidUse(UsageFault::lock_not_held); }
-        auto previous = latest();
+        auto previous = [&] {
+            if constexpr (requires { Space::template writer_snapshot<Check>(space_); }) { return Space::template writer_snapshot<Check>(space_); }
+            else { return latest(); }
+        }();
         if constexpr (requires { Space::begin_write(space_.context_handle(), previous.allocation_mark()); }) {
             Space::begin_write(space_.context_handle(), previous.allocation_mark());
         }
