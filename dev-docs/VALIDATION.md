@@ -96,8 +96,12 @@ Sealing is explicitly disabled, not silently simulated as complete. GEN-90
 through GEN-96 seal dispatch/completion remains the last functional phase.
 Mapped's native provider, typed read-only reopening, writable-view quarantine,
 cross-process publication and engine/shared journal/recovery integration are
-not established by these heap results. Object-table's downstream exported suite
-has not yet been run here. Pointer-remapping and the full native/failure matrix
+not established by these heap results. Object-table's downstream suites and
+owner-root/rollover/abandonment fixtures are now exercised in its separate
+[generations integration report](../../gyldan-object-table/dev-docs/GENERATIONS_INTEGRATION.md),
+including all four table/base checking combinations. Those results do not
+change this report's standalone 75-check count. Pointer-remapping and the full
+native/failure matrix
 remain part of provider integration. No complete logical-journal replay harness,
 power-loss guarantee or memory/performance optimum is claimed.
 
