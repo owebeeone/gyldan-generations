@@ -1,12 +1,18 @@
 # gyldan-generations design
 
-Status: 16 November 2026. Design proposal for implementation, not a report of
-implemented or tested behavior. [Requirements](REQUIREMENTS.md) remain
+Status: 17 November 2026. The heap-backed downstream development milestone is
+implemented; [API.md](API.md) selects delivered spellings and limits. Sealing
+and mapped integration remain later phases, not completed acceptance. The
+broader design below retains proposed interfaces and full-system gates.
+[Requirements](REQUIREMENTS.md) remain
 authoritative. Implementation context is those requirements, this design,
 the applicable [coding rules](../../dev-docs/CPP_CODING_STANDARDS.md), and the
 generations-related rows of [dependency contracts](../../dev-docs/DEPENDENCY_CONTRACTS.md).
 Publication-boundary sealing is settled; remaining provider protocols appear
 in [required coordination](#required-coordination).
+The [phased implementation plan](IMPLEMENTATION_PLAN.md) schedules heap-backed
+development before mapped integration and sealing as the last functional phase,
+with used-end bookkeeping and publication boundaries established earlier.
 
 ## Responsibility and scope
 
@@ -35,7 +41,8 @@ belong elsewhere. Named roots are deliberately not added to gyldan-store.
 An implementation agent may change this repository's headers, tests and local
 build/documentation files when implementation is authorized. Changing a
 provider, mapped format, sibling implementation or external dependency requires
-separate coordination. This task changes documentation only.
+separate coordination. The current delivered heap milestone and its explicit
+remaining integration gates are recorded in API.md and VALIDATION.md.
 
 ## Contracts and semantic types
 
