@@ -41,6 +41,13 @@ already name that checkpoint's original descriptor address; a stale/moved base
 is refused. These operations neither select a root nor authorize journal replay.
 Recovery supplies a validated private context and retains original coordinates.
 
+After the alpha checkpoint, `GenerationStore::published_from_checkpoint` binds
+the same validated cached metadata into this store's public `published` view.
+It preserves the store owner and original checkpoint coordinates without
+reading or admitting the live/original descriptor. Referenced object bodies
+still require ordinary provider admission; the factory does not authorize
+arbitrary certificate or journal input.
+
 ## Optional provider contract
 
 `CheckpointProvider<Space>` requires `DatabaseSpace` and these operations:
@@ -87,7 +94,7 @@ writer-destruction cleanup. Both checking defaults run.
 ## Checkpoint boundary
 
 This checkpoint deliberately leaves the sealed-prefix certificate/overlay/repair
-implementation unfinished. Shared also still needs a public GenerationStore
-checkpoint-to-`published` view factory for its private Engine adapter; only the
-Snapshot-level factory and transaction `begin_from` exist here. These are
-recorded integration gaps, not guarantees supplied by this checkpoint.
+implementation unfinished. The alpha checkpoint did not contain the public
+GenerationStore checkpoint-to-`published` factory; the later Shared integration
+addition above is separate work and needs its own validation. Neither metadata
+factory establishes sealed-prefix adoption or repair by itself.

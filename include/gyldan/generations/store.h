@@ -100,6 +100,11 @@ public:
     transaction begin() { return {this, writer_.begin()}; }
     transaction begin_from(const Checkpoint& checkpoint) { return {this, writer_.begin_from(checkpoint)}; }
     published latest() const { return {const_cast<Self*>(this), writer_.latest()}; }
+    // The caller validates certificate ownership and journal provenance.
+    // Binding cached metadata performs no original-descriptor admission.
+    published published_from_checkpoint(const Checkpoint& checkpoint) const {
+        return {const_cast<Self*>(this), Snapshot<Space, Check>::from_checkpoint(space_, checkpoint)};
+    }
     published publish(transaction&& tx) { return publish(std::move(tx), [] {}); }
     template<class Hook> published publish(transaction&& tx, Hook&& hook) {
         check_owner(tx);

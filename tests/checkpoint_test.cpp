@@ -139,6 +139,20 @@ TEST(Checkpoint, ExplicitWriterResumeBindsValidatedBaseWithoutProviderAdmission)
     EXPECT_THROW(store.begin_from(original), g::InvalidUse);
     EXPECT_NO_THROW(store.begin());
 }
+TEST(Checkpoint, PublishedViewBindsCachedMetadataWithoutReadingLiveDescriptor) {
+    using Store = g::GenerationStore<CheckpointSpace>;
+    Store store(g::SegmentSize::smallest());
+    const auto original = store.latest().snapshot().checkpoint();
+    std::optional<Store::published> restored;
+    CheckpointSpace::refuse_view = true;
+    EXPECT_THROW(store.latest(), ProbeFailure);
+    EXPECT_NO_THROW(restored.emplace(store.published_from_checkpoint(original)));
+    CheckpointSpace::refuse_view = false;
+    ASSERT_TRUE(restored);
+    EXPECT_EQ(&restored->owner(), &store);
+    EXPECT_EQ(restored->snapshot().checkpoint(), original);
+    EXPECT_EQ(restored->number(), store.latest().number());
+}
 TEST(Checkpoint, OriginPreparationIncludesFrontierAndRetriesFrozenCandidateBeforeHook) {
     using Store = g::GenerationStore<CheckpointSpace>;
     Store store(g::SegmentSize::smallest());
