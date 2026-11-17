@@ -98,6 +98,7 @@ public:
     GenerationStore(const GenerationStore&) = delete;
     GenerationStore& operator=(const GenerationStore&) = delete;
     transaction begin() { return {this, writer_.begin()}; }
+    transaction begin_from(const Checkpoint& checkpoint) { return {this, writer_.begin_from(checkpoint)}; }
     published latest() const { return {const_cast<Self*>(this), writer_.latest()}; }
     published publish(transaction&& tx) { return publish(std::move(tx), [] {}); }
     template<class Hook> published publish(transaction&& tx, Hook&& hook) {

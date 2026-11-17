@@ -10,6 +10,14 @@
 
 namespace gyldan::generations {
 struct UsedExtent { SegmentNumber segment; base::ByteOffset end; friend bool operator==(const UsedExtent&, const UsedExtent&) = default; };
+class Checkpoint;
+template<class Space> concept CheckpointProvider = DatabaseSpace<Space> && requires(
+    typename Space::context* context, const Checkpoint& before, const Checkpoint& after, std::span<const UsedExtent> used) {
+    { Space::begin_generation(context, before) } -> std::same_as<void>;
+    { Space::prepare_checkpoint(context, before, after, used) } -> std::same_as<void>;
+    { Space::publication_succeeded(context) } noexcept -> std::same_as<void>;
+    { Space::abandon_publication(context) } noexcept -> std::same_as<void>;
+};
 template<class T, class Space, Checking Check = default_check> struct Allocation {
     SegmentPtr<T, Space, Check> pointer;
     T* address;

@@ -4,6 +4,7 @@
 #include <memory>
 #include <gyldan/generations/allocation.h>
 #include <gyldan/generations/heap_segments.h>
+#include <gyldan/generations/checkpoint.h>
 
 namespace gyldan::generations {
 
@@ -51,6 +52,15 @@ public:
     static Snapshot prepared(const Space& space, SegmentPtr<GenerationDescriptor, Space, Check> descriptor) {
         return read_pin(space.pin(), descriptor, false);
     }
+    static Snapshot from_checkpoint(const Space& space, const Checkpoint& checkpoint) {
+        if (detail::raw(checkpoint.allocation_mark().next_free()) > detail::raw(Space::capacity(space.context_handle()))) {
+            throw base::Damaged(base::Damage::invalid_value);
+        }
+        std::uint64_t word = 0;
+        const auto address = checkpoint.address();
+        for (auto byte : address.bytes()) { word = (word << 8) | byte; }
+        return Snapshot(space.pin(), detail::PointerAccess::make<GenerationDescriptor, Space, Check>(space.context_handle(), word), checkpoint.descriptor_);
+    }
     static Snapshot at_address(const Space& space, PublicationAddress address) {
         std::uint64_t word = 0;
         for (auto byte : address.bytes()) { word = (word << 8) | byte; }
@@ -87,6 +97,11 @@ public:
         auto word = detail::PointerAccess::word(descriptor_);
         for (std::size_t i = bytes.size(); i != 0; --i) { bytes[i - 1] = static_cast<std::uint8_t>(word & 255); word >>= 8; }
         return PublicationAddress::from_bytes(bytes);
+    }
+    Checkpoint checkpoint() const noexcept {
+        GenerationDescriptor descriptor;
+        descriptor.initialize(number_, previous_, mark_, roots_);
+        return Checkpoint(address(), descriptor);
     }
     auto descriptor() const noexcept { return descriptor_; }
     auto previous() const noexcept { return previous_; }

@@ -21,6 +21,7 @@ template<class Space, Checking Check> struct CommitData {
     std::uint64_t revision = 0;
     bool frozen = false;
     std::vector<FrozenExtent> frozen_extents;
+    std::vector<UsedExtent> retained_extents;
     SegmentPtr<GenerationDescriptor, Space, Check> candidate;
     std::optional<Snapshot<Space, Check>> prepared_snapshot;
     CommitData(Space selected, Snapshot<Space, Check> previous, SegmentSize capacity)
@@ -37,6 +38,9 @@ template<class Space, Checking Check> struct CommitData {
 }
 
 template<DatabaseSpace Space = HeapSegments, WriterExclusion Lock = HeapLock, Checking Check = default_check> class Writer {
+    static constexpr bool checkpointing = requires(typename Space::context* context, const Checkpoint& before,
+        const Checkpoint& after, std::span<const UsedExtent> used) { Space::prepare_checkpoint(context, before, after, used); };
+    static_assert(!checkpointing || CheckpointProvider<Space>);
     Space space_;
     SegmentSize capacity_;
     WriterLocking locking_ = WriterLocking::for_life;
@@ -139,17 +143,23 @@ public:
                 // Reserve before allocating the one candidate descriptor. A
                 // metadata failure must not leave a second descriptor on retry.
                 data_->frozen_extents.reserve(used_ends().size() + 1);
+                if constexpr (checkpointing) { data_->retained_extents.reserve(used_ends().size() + 1); }
                 auto allocated = data_->allocator.allocate(base::ByteCount::of<GenerationDescriptor>(), base::Alignment::of<GenerationDescriptor>(), generation());
                 auto* descriptor = std::construct_at(reinterpret_cast<GenerationDescriptor*>(allocated.address));
                 descriptor->initialize(generation(), data_->base.descriptor(), mark(), data_->roots);
                 data_->candidate = allocated.pointer.template as<GenerationDescriptor>();
                 data_->frozen_extents.clear();
+                data_->retained_extents.clear();
                 for (const auto& [segment, end] : used_ends()) {
+                    if constexpr (checkpointing) { data_->retained_extents.push_back({segment, end}); }
                     if (segment < mark().segment()) { data_->frozen_extents.push_back({segment, end}); }
                 }
                 data_->frozen = true;
             }
             if (!data_->prepared_snapshot) { data_->prepared_snapshot.emplace(Snapshot<Space, Check>::prepared(data_->space, data_->candidate)); }
+            if constexpr (checkpointing) {
+                Space::prepare_checkpoint(space, data_->base.checkpoint(), data_->prepared_snapshot->checkpoint(), std::span<const UsedExtent>(data_->retained_extents));
+            }
             if constexpr (requires { Space::prepare_head(space, data_->prepared_snapshot->address(), generation()); }) {
                 Space::prepare_head(space, data_->prepared_snapshot->address(), generation());
             }
@@ -180,6 +190,20 @@ public:
             data_->life.store(CommitState::abandoned, std::memory_order_release);
         }
     };
+private:
+    Commit start_snapshot(Snapshot<Space, Check> previous) {
+        if constexpr (requires { Space::begin_write(space_.context_handle(), previous.allocation_mark()); }) {
+            Space::begin_write(space_.context_handle(), previous.allocation_mark());
+        }
+        auto data = std::make_shared<detail::CommitData<Space, Check>>(space_, std::move(previous), capacity_);
+        static_cast<void>(data->generation());
+        if constexpr (requires { Space::begin_generation(space_.context_handle(), data->base.checkpoint()); }) {
+            Space::begin_generation(space_.context_handle(), data->base.checkpoint());
+        }
+        active_ = data;
+        return Commit(std::move(data));
+    }
+public:
     Writer(Space space, const typename detail::LockName<Lock>::type& name, SegmentSize capacity = SegmentSize::standard(), WriterLocking locking = WriterLocking::for_life)
         requires NamedExclusion<Lock>
         : space_(std::move(space)), capacity_(capacity), locking_(locking), name_(name) {
@@ -192,7 +216,13 @@ public:
     Writer& operator=(const Writer&) = delete;
     ~Writer() {
         auto active = active_.lock();
-        if (active && active->life.load(std::memory_order_acquire) == CommitState::open) { active->life.store(CommitState::abandoned, std::memory_order_release); }
+        if (active && active->life.load(std::memory_order_acquire) == CommitState::open) {
+            if constexpr (requires { Space::abandon_publication(active->space.context_handle()); }) {
+                static_assert(noexcept(Space::abandon_publication(active->space.context_handle())));
+                Space::abandon_publication(active->space.context_handle());
+            }
+            active->life.store(CommitState::abandoned, std::memory_order_release);
+        }
     }
     Snapshot<Space, Check> latest() const { return Snapshot<Space, Check>::latest(space_); }
     WriterHolding holding() const noexcept { return acquired_ || borrowed_ ? WriterHolding::held : WriterHolding::not_held; }
@@ -214,14 +244,16 @@ public:
             if constexpr (requires { Space::template writer_snapshot<Check>(space_); }) { return Space::template writer_snapshot<Check>(space_); }
             else { return latest(); }
         }();
-        if constexpr (requires { Space::begin_write(space_.context_handle(), previous.allocation_mark()); }) {
-            Space::begin_write(space_.context_handle(), previous.allocation_mark());
+        return start_snapshot(std::move(previous));
+    }
+    Commit begin_from(const Checkpoint& checkpoint) {
+        if (has_open()) { throw InvalidUse(UsageFault::commit_already_open); }
+        if (holding() == WriterHolding::not_held) { throw InvalidUse(UsageFault::lock_not_held); }
+        auto previous = Snapshot<Space, Check>::from_checkpoint(space_, checkpoint);
+        if (detail::wire(Space::publication(space_.context_handle()).load(std::memory_order_acquire)) != detail::PointerAccess::word(previous.descriptor())) {
+            throw InvalidUse(UsageFault::publication_moved);
         }
-        auto data = std::make_shared<detail::CommitData<Space, Check>>(space_, std::move(previous), capacity_);
-        // Check number exhaustion before caller work or allocation.
-        static_cast<void>(data->generation());
-        active_ = data;
-        return Commit(std::move(data));
+        return start_snapshot(std::move(previous));
     }
 };
 } // namespace gyldan::generations

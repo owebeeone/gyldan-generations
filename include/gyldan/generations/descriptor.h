@@ -10,6 +10,7 @@ public:
     friend bool operator==(const RootValues&, const RootValues&) = default;
 };
 class GenerationDescriptor {
+    friend class Checkpoint;
     detail::Word kind_{}, number_{}, previous_{}, mark_segment_{}, mark_offset_{};
     std::array<detail::Word, detail::root_count> roots_{};
     static constexpr std::uint64_t kind_value = 0x67796c6767656e31ULL;
