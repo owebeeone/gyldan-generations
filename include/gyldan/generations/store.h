@@ -1,5 +1,7 @@
 #pragma once
+#include <concepts>
 #include <cstring>
+#include <functional>
 #include <span>
 #include <type_traits>
 #include <gyldan/generations/writer.h>
@@ -187,7 +189,17 @@ class GenerationStore {
 
     template <class Hook> published publish(transaction &&tx, Hook &&hook) {
         check_owner(tx);
-        tx.commit_.publish(std::forward<Hook>(hook));
+        tx.commit_.publish([&] {
+            // An owner may prepare an immutable return view in another context
+            // before its durability hook. The candidate must remain private
+            // until publish returns successfully; it is not yet visible.
+            if constexpr (std::invocable<Hook, const published &>) {
+                const auto candidate = published(this, tx.commit_.publication_result());
+                std::invoke(std::forward<Hook>(hook), candidate);
+            } else {
+                std::invoke(std::forward<Hook>(hook));
+            }
+        });
         static_assert(std::is_nothrow_copy_constructible_v<Snapshot<Space, Check>>);
         return published(this, tx.commit_.publication_result());
     }

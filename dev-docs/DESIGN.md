@@ -475,12 +475,19 @@ The publish state machine is:
    Stop all mutation and invoke the provider's fallible preparation to revoke
    every temporary writable segment view and prepare freeze/notification state.
    Perform protection changes, validation and other fallible lifecycle work
-   here, before durability. No later allocating or mutating operation is allowed
-   within this publication attempt. Check that the publication still names the
+   here, before durability. No later allocation or mutation of the candidate
+   generation is allowed within this publication attempt. Check that the publication still names the
    commit's base before calling the durable collaborator.
 3. **Before-visible hook:** call the supplied collaborator while exclusion is
    still held. It makes the logical change durable or reports failure. It must
    not modify the frozen descriptor, move the frontier or publish anything.
+   The AllocationStore binding also accepts a hook taking `const published &`:
+   this is the prepared candidate, not the current visible publication. An owner
+   may use its checkpoint to prepare a private immutable return view in another
+   same-incarnation context before calling its durable collaborator. Mapping or
+   return-view preparation failure leaves publication unchanged. The owner must
+   discard the candidate on failure and expose it only after successful publish;
+   candidate reads must not leave reusable-byte caches in future live readers.
 4. **Visible:** finalize only the already-prepared logical freeze state, then
    one release store installs the descriptor pointer in the separate publication
    word. This step is non-throwing and allocates nothing. It performs no provider
