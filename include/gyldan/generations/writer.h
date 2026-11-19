@@ -121,6 +121,11 @@ class Writer {
             return data_->generation();
         }
 
+        GenerationNumber checked_generation() const {
+            data_->require_open();
+            return data_->generation();
+        }
+
         AllocationMark mark() const noexcept {
             return data_->allocator.mark();
         }

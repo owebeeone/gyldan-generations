@@ -650,3 +650,25 @@ TEST(Store, NonImplicitLifetimeCopyStartsTargetObject) {
     EXPECT_NE(first.ref.read(tx), copied.ref.read(tx));
     EXPECT_EQ(copied.ref.read(tx)->value.value(), 103U);
 }
+
+
+TEST(Store, CheckedNumberTracksFrozenRetryPublicationAndAbandonment) {
+    Checked store(g::SegmentSize::smallest());
+    const auto before = store.latest().number();
+    auto writer = store.begin();
+    const auto candidate = writer.number();
+    EXPECT_EQ(candidate, before.next());
+    EXPECT_THROW(store.publish(std::move(writer),
+                               [] { throw std::runtime_error("durability hook"); }),
+                 std::runtime_error);
+    EXPECT_EQ(writer.number(), candidate);
+    EXPECT_EQ(store.latest().number(), before);
+    const auto published = store.publish(std::move(writer));
+    EXPECT_EQ(published.number(), candidate);
+    EXPECT_THROW(writer.number(), g::InvalidUse);
+    auto abandoned = store.begin();
+    EXPECT_EQ(abandoned.number(), candidate.next());
+    store.abandon(std::move(abandoned));
+    EXPECT_THROW(abandoned.number(), g::InvalidUse);
+    EXPECT_EQ(store.latest().number(), candidate);
+}

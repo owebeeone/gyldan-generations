@@ -83,8 +83,8 @@ class GenerationStore {
         }
 
         transaction_number number() const {
-            commit_.context()->require_open();
-            return base::NumberAccess::make<transaction_number>(detail::raw(commit_.generation()));
+            return base::NumberAccess::make<transaction_number>(
+                detail::raw(commit_.checked_generation()));
         }
 
         auto mark() const noexcept {
