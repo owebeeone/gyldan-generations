@@ -25,18 +25,19 @@ TEST(Checkpoint, CandidateHookPreparesBeforeVisibilityAndMayRefusePublication) {
     Heap store(g::SegmentSize::smallest());
     const auto before = store.latest();
     auto tx = store.begin();
-    auto value = Heap::fixed_ref<Word>::create(tx, [](auto &object) {
-        object = std::uint64_t{73};
-    });
+    auto value =
+        Heap::fixed_ref<Word>::create(tx, [](auto &object) { object = std::uint64_t{73}; });
     tx.set_root(g::RootSlot::at(0), value.ref);
     unsigned hooks = 0;
-    EXPECT_THROW(store.publish(std::move(tx), [&](const Heap::published &candidate) {
-        ++hooks;
-        EXPECT_EQ(store.latest().number(), before.number());
-        EXPECT_EQ(candidate.number(), tx.number());
-        EXPECT_EQ(value.ref.read(candidate)->value(), 73U);
-        throw ProbeFailure{};
-    }), ProbeFailure);
+    EXPECT_THROW(store.publish(std::move(tx),
+                               [&](const Heap::published &candidate) {
+                                   ++hooks;
+                                   EXPECT_EQ(store.latest().number(), before.number());
+                                   EXPECT_EQ(candidate.number(), tx.number());
+                                   EXPECT_EQ(value.ref.read(candidate)->value(), 73U);
+                                   throw ProbeFailure{};
+                               }),
+                 ProbeFailure);
     EXPECT_EQ(hooks, 1U);
     EXPECT_EQ(store.latest().number(), before.number());
     std::optional<g::Checkpoint> prepared;
