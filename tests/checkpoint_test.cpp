@@ -35,7 +35,10 @@ TEST(Checkpoint, CandidateHookPreparesBeforeVisibilityAndMayRefusePublication) {
                                    EXPECT_EQ(store.latest().number(), before.number());
                                    EXPECT_EQ(candidate.number(), tx.number());
                                    EXPECT_EQ(value.ref.read(candidate)->value(), 73U);
-                                   throw ProbeFailure{};
+                                   const volatile bool refuse = true;
+                                   if (refuse) {
+                                       throw ProbeFailure{};
+                                   }
                                }),
                  ProbeFailure);
     EXPECT_EQ(hooks, 1U);

@@ -659,7 +659,12 @@ TEST(Store, CheckedNumberTracksFrozenRetryPublicationAndAbandonment) {
     const auto candidate = writer.number();
     EXPECT_EQ(candidate, before.next());
     EXPECT_THROW(store.publish(std::move(writer),
-                               [] { throw std::runtime_error("durability hook"); }),
+                               [] {
+                                   const volatile bool refuse = true;
+                                   if (refuse) {
+                                       throw std::runtime_error("durability hook");
+                                   }
+                               }),
                  std::runtime_error);
     EXPECT_EQ(writer.number(), candidate);
     EXPECT_EQ(store.latest().number(), before);
