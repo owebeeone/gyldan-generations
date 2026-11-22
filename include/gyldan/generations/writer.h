@@ -105,7 +105,7 @@ class Writer {
             }
         }
 
-        auto context() const noexcept {
+        const std::shared_ptr<detail::CommitData<Space, Check>> &context() const noexcept {
             return data_;
         }
 

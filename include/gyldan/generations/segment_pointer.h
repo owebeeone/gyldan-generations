@@ -185,7 +185,14 @@ struct PointerAccess {
     template <class T, class Space, Checking Check>
     static void validate(SegmentPtr<T, Space, Check> pointer, base::ByteCount size,
                          base::Alignment alignment) {
-        pointer.validate(Space::view(pointer.space_, pointer.segment()), size, alignment);
+        validate_in(pointer, Space::view(pointer.space_, pointer.segment()), size, alignment);
+    }
+
+    // validate() against the view of pointer's segment, which the caller already holds.
+    template <class T, class Space, Checking Check>
+    static void validate_in(SegmentPtr<T, Space, Check> pointer, const SegmentView &view,
+                            base::ByteCount size, base::Alignment alignment) {
+        pointer.validate(view, size, alignment);
     }
 };
 } // namespace detail
@@ -199,15 +206,22 @@ class StoredSegmentPtr {
     alignas(std::atomic_ref<std::uint64_t>::required_alignment) std::uint64_t word_;
     using Pointer = SegmentPtr<T, Space, Check>;
 
+    // home()'s checks on a located pointer; returns the view of its segment.
+    template <class Located> static SegmentView home_view(const Located &found) {
+        auto view = Space::view(found.space, found.segment);
+        if (found.offset < view.first_object()) {
+            throw InvalidPointer(PointerFault::pointer_in_no_segment);
+        }
+        return view;
+    }
+
     auto home() const {
         auto found = Space::locate(this);
         if constexpr (Check == Checking::checked) {
             if (!found) {
                 throw InvalidPointer(PointerFault::pointer_in_no_segment);
             }
-            if (found->offset < Space::view(found->space, found->segment).first_object()) {
-                throw InvalidPointer(PointerFault::pointer_in_no_segment);
-            }
+            static_cast<void>(home_view(*found));
         }
         return found;
     }
@@ -224,6 +238,28 @@ class StoredSegmentPtr {
             Rule::template check<Space>(found->space, found->segment, target.segment(),
                                         target.offset(), base::ByteCount::of<T>());
         }
+        return target;
+    }
+
+    // Checked decode() for a caller that has already located this pointer: the same checks
+    // in the same order, without locating it again. A target in the pointer's own segment is
+    // checked against the view home() fetched rather than fetching it a second time.
+    template <class Located> Pointer decode_at(const Located &found, std::uint64_t word) const {
+        static_assert(Check == Checking::checked);
+        Rule::template require_type<T>();
+        const auto view = home_view(found);
+        if (word == 0) {
+            return {};
+        }
+        Pointer target = detail::PointerAccess::make<T, Space, Check>(found.space, word);
+        if (target.segment() == found.segment) {
+            detail::PointerAccess::validate_in(target, view, base::ByteCount::of<T>(),
+                                               base::Alignment::of<T>());
+        } else {
+            static_cast<void>(target.get());
+        }
+        Rule::template check<Space>(found.space, found.segment, target.segment(),
+                                    target.offset(), base::ByteCount::of<T>());
         return target;
     }
 

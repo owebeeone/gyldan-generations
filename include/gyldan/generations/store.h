@@ -257,8 +257,16 @@ class GenerationStore {
         }
     }
 
+    static SegmentView segment_of(pointer<std::byte> location) {
+        return Space::view(detail::PointerAccess::context(location), location.segment());
+    }
+
     detail::AllocationHeader *header(pointer<std::byte> location) const {
-        auto view = Space::view(detail::PointerAccess::context(location), location.segment());
+        return header_in(location, segment_of(location));
+    }
+
+    // header() against the view of location's segment, which the caller already holds.
+    detail::AllocationHeader *header_in(pointer<std::byte> location, const SegmentView &view) const {
         const auto offset = detail::raw(location.offset());
         const auto end = detail::raw(view.end());
         if (!view.is_known() ||
@@ -292,7 +300,12 @@ class GenerationStore {
     }
 
     void own(const std::shared_ptr<Data> &data, pointer<std::byte> location) const {
-        auto *metadata = header(location);
+        own_in(data, location, segment_of(location));
+    }
+
+    void own_in(const std::shared_ptr<Data> &data, pointer<std::byte> location,
+                const SegmentView &view) const {
+        auto *metadata = header_in(location, view);
         visible(location, byte_count::bytes(metadata->size.value()), data->allocator.mark());
         auto floor = data->allocator.floor();
         if (metadata->generation.value() != detail::raw(data->generation()) ||
@@ -303,8 +316,15 @@ class GenerationStore {
         }
     }
 
+    // The object's header, and the view of its segment that found it, so callers need not
+    // look the segment up again.
+    struct Resolved {
+        detail::AllocationHeader *metadata;
+        SegmentView segment;
+    };
+
     template <class T, class View>
-    auto resolve(fixed_ref<T> ref, const View &view, bool exact = true) const {
+    Resolved resolve(fixed_ref<T> ref, const View &view, bool exact = true) const {
         static_assert(base::StoreObject<T>);
         check_owner(view);
         auto location = ref.location_.template as<std::byte>();
@@ -314,7 +334,8 @@ class GenerationStore {
             }
             visible(location, byte_count::bytes(1), mark_of(view));
         }
-        auto *metadata = header(location);
+        const auto segment = segment_of(location);
+        auto *metadata = header_in(location, segment);
         if constexpr (Check == Checking::checked) {
             visible(location, byte_count::bytes(metadata->size.value()), mark_of(view));
             if (metadata->valid.value() != 1) {
@@ -330,7 +351,19 @@ class GenerationStore {
                 throw store::InvalidReference(store::ReferenceFault::other_alignment);
             }
         }
-        return metadata;
+        return {metadata, segment};
+    }
+
+    // What location.get() returns, with the same checks, using the segment view resolve()
+    // already holds.
+    template <class T> T *object_address(pointer<T> location, const Resolved &resolved) const {
+        if constexpr (Check == Checking::checked) {
+            detail::PointerAccess::validate_in(location, resolved.segment, base::ByteCount::of<T>(),
+                                               base::Alignment::of<T>());
+            return reinterpret_cast<T *>(resolved.segment.address(location.offset()));
+        } else {
+            return location.get();
+        }
     }
 
     template <class T, class View> const T *read(fixed_ref<T> ref, const View &view) const {
@@ -341,8 +374,7 @@ class GenerationStore {
                 check_owner(view);
                 return nullptr;
             }
-            static_cast<void>(resolve(ref, view));
-            return ref.location_.get();
+            return object_address(ref.location_, resolve(ref, view));
         }
     }
 
@@ -352,13 +384,13 @@ class GenerationStore {
         if (ref.is_null()) {
             throw store::InvalidReference(store::ReferenceFault::null_reference);
         }
-        static_cast<void>(resolve(ref, tx));
+        const auto resolved = resolve(ref, tx);
         if constexpr (Check == Checking::checked) {
-            own(tx.commit_.context(), ref.location_.template as<std::byte>());
+            own_in(tx.commit_.context(), ref.location_.template as<std::byte>(), resolved.segment);
         }
         return store::LeaseAccess::object<T, Self>(
             {this, tx.commit_.context(), ref.location_.template as<std::byte>()},
-            ref.location_.get());
+            object_address(ref.location_, resolved));
     }
 
     template <class T, class Initialise> auto create(transaction &tx, Initialise &&initialize) {
@@ -387,7 +419,7 @@ class GenerationStore {
         if (origin && origin->space != space_.context_handle()) {
             throw store::InvalidReference(store::ReferenceFault::wrong_transaction);
         }
-        auto data = tx.commit_.context();
+        const auto &data = tx.commit_.context();
         data->require_mutable();
         auto bytes = data->allocator.allocate(byte_count::of<T>(), alignment::of<T>(),
                                               data->generation(), type_of<T>());
@@ -427,8 +459,9 @@ class GenerationStore {
             check_owner(view);
             return {};
         }
-        auto *metadata = resolve(ref, view, false);
-        return {ref.location_.get(), static_cast<std::size_t>(metadata->size.value())};
+        const auto resolved = resolve(ref, view, false);
+        return {object_address(ref.location_, resolved),
+                static_cast<std::size_t>(resolved.metadata->size.value())};
     }
 
     auto write_bytes(fixed_ref<std::byte> ref, transaction &tx) {
@@ -437,51 +470,61 @@ class GenerationStore {
         if (ref.is_null()) {
             throw store::InvalidReference(store::ReferenceFault::null_reference);
         }
-        auto *metadata = resolve(ref, tx, false);
+        const auto resolved = resolve(ref, tx, false);
         if constexpr (Check == Checking::checked) {
-            own(tx.commit_.context(), ref.location_);
+            own_in(tx.commit_.context(), ref.location_, resolved.segment);
         }
         return store::LeaseAccess::bytes<Self>(
             {this, tx.commit_.context(), ref.location_},
-            {ref.location_.get(), static_cast<std::size_t>(metadata->size.value())});
+            {object_address(ref.location_, resolved),
+             static_cast<std::size_t>(resolved.metadata->size.value())});
     }
 
     template <class View>
     void validate_holder(const View &view, const void *field, byte_count size, bool writing) const {
         if constexpr (Check == Checking::checked) {
-            check_owner(view);
-            auto found = Space::locate(field);
-            if (!found || found->space != space_.context_handle()) {
+            static_cast<void>(locate_holder(view, field, size, writing));
+        }
+    }
+
+    // validate_holder(), returning where it found the field. The field then lies inside a
+    // checked allocation, so past its segment's first object.
+    template <class View>
+    auto locate_holder(const View &view, const void *field, byte_count size, bool writing) const {
+        static_assert(Check == Checking::checked);
+        check_owner(view);
+        auto found = Space::locate(field);
+        if (!found || found->space != space_.context_handle()) {
+            throw store::InvalidReference(store::ReferenceFault::holder_not_own);
+        }
+        visible(detail::PointerAccess::make<std::byte, Space, Check>(
+                    found->space, (std::uint64_t{detail::raw(found->segment)} << 48) |
+                                      detail::raw(found->offset)),
+                size, mark_of(view));
+        auto *metadata = Space::allocation_at(found->space, found->segment, found->offset);
+        if (metadata == nullptr || metadata->kind.value() != detail::allocation_kind) {
+            throw store::InvalidReference(store::ReferenceFault::holder_not_own);
+        }
+        const auto payload =
+            reinterpret_cast<std::uintptr_t>(metadata) + sizeof(detail::AllocationHeader);
+        const auto address = reinterpret_cast<std::uintptr_t>(field);
+        if (address < payload || address - payload > metadata->size.value() ||
+            detail::raw(size) > metadata->size.value() - (address - payload)) {
+            throw store::InvalidReference(store::ReferenceFault::holder_not_own);
+        }
+        auto target = detail::PointerAccess::make<std::byte, Space, Check>(
+            found->space, (std::uint64_t{detail::raw(found->segment)} << 48) |
+                              (detail::raw(found->offset) - (address - payload)));
+        visible(target, byte_count::bytes(metadata->size.value()), mark_of(view));
+        if (writing) {
+            if constexpr (std::same_as<View, transaction>) {
+                view.commit_.context()->require_mutable();
+                own(view.commit_.context(), target);
+            } else {
                 throw store::InvalidReference(store::ReferenceFault::holder_not_own);
-            }
-            visible(detail::PointerAccess::make<std::byte, Space, Check>(
-                        found->space, (std::uint64_t{detail::raw(found->segment)} << 48) |
-                                          detail::raw(found->offset)),
-                    size, mark_of(view));
-            auto *metadata = Space::allocation_at(found->space, found->segment, found->offset);
-            if (metadata == nullptr || metadata->kind.value() != detail::allocation_kind) {
-                throw store::InvalidReference(store::ReferenceFault::holder_not_own);
-            }
-            const auto payload =
-                reinterpret_cast<std::uintptr_t>(metadata) + sizeof(detail::AllocationHeader);
-            const auto address = reinterpret_cast<std::uintptr_t>(field);
-            if (address < payload || address - payload > metadata->size.value() ||
-                detail::raw(size) > metadata->size.value() - (address - payload)) {
-                throw store::InvalidReference(store::ReferenceFault::holder_not_own);
-            }
-            auto target = detail::PointerAccess::make<std::byte, Space, Check>(
-                found->space, (std::uint64_t{detail::raw(found->segment)} << 48) |
-                                  (detail::raw(found->offset) - (address - payload)));
-            visible(target, byte_count::bytes(metadata->size.value()), mark_of(view));
-            if (writing) {
-                if constexpr (std::same_as<View, transaction>) {
-                    view.commit_.context()->require_mutable();
-                    own(view.commit_.context(), target);
-                } else {
-                    throw store::InvalidReference(store::ReferenceFault::holder_not_own);
-                }
             }
         }
+        return *found;
     }
 
     template <class Value> void validate_value(const std::shared_ptr<Data> &, const Value &) const {
@@ -605,8 +648,16 @@ template <class T, class S> class StoredFixedRef {
     StoredFixedRef &operator=(const StoredFixedRef &) = delete;
 
     template <class View> auto load(const View &view) const {
-        view.owner().validate_holder(view, this, base::ByteCount::of<StoredFixedRef>(), false);
-        return FixedRef<T, S>(pointer_.locate());
+        if constexpr (S::checking == Checking::checked) {
+            // The holder check locates this field; decode from that rather than locate again.
+            const auto found =
+                view.owner().locate_holder(view, this, base::ByteCount::of<StoredFixedRef>(), false);
+            return FixedRef<T, S>(
+                pointer_.decode_at(found, pointer_.read_word(std::memory_order_acquire)));
+        } else {
+            view.owner().validate_holder(view, this, base::ByteCount::of<StoredFixedRef>(), false);
+            return FixedRef<T, S>(pointer_.locate());
+        }
     }
 
     void store(typename S::transaction &tx, FixedRef<T, S> value) {
