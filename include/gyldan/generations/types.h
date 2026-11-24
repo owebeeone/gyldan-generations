@@ -10,10 +10,11 @@
 #include <gyldan/base/wire.h>
 #include <gyldan/base/store_object.h>
 #include <gyldan/store/types.h>
-#include <gyldan/generations/default_check.h>
+#include <gyldan/store/default_check.h>
 
 namespace gyldan::generations {
 using Checking = store::Checking;
+using store::default_check;
 enum class PointerFault {
     offset_zero,
     offset_too_large,

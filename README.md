@@ -51,9 +51,14 @@ gyldan-gci --repo gyldan-generations --dependency gyldan-base=gyldan-base --depe
 
 Radix-map is optional test-only downstream integration. Self tests use
 gyldan-testing and GoogleTest. The exported `testing/model.h` suite needs only
-generations/base/store and GoogleTest. Both checking defaults run through
+generations/base/store and GoogleTest. The default policy is gyldan-store's
+`store::default_check` (checked). Both checking defaults run through
 build-selected include paths, with both explicit policies exercised side by
-side. There are no C++ preprocessor branches.
+side: `generation_unchecked_default` runs the suite with the unchecked default.
+There are no C++ preprocessor branches. The `release-unchecked` preset sets
+`GYLDAN_TEST_UNCHECKED`, which builds every test target with the unchecked
+default and omits the then-identical `generation_unchecked_default`; see the
+gyldan-store README.
 
 The implementation adapts the MacBook probe's bump allocation, descriptors,
 snapshots and writer lifecycle, using the older pointer code as a reference

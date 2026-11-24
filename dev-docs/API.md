@@ -13,8 +13,8 @@ Source and installed-package consumers are supported; CMake 3.25 is required.
 
 `GenerationStore<Space, Lock, Check>` supplies the current AllocationStore
 facade: transaction, published, fixed_ref, stored_fixed_ref and the normal
-semantic quantity types. Defaults select HeapSegments, HeapLock and checked
-access. `UncheckedHeapStore` selects unchecked explicitly. Both forms coexist;
+semantic quantity types. Defaults select HeapSegments, HeapLock and
+`store::default_check`, which is checked access. `UncheckedHeapStore` selects unchecked explicitly. Both forms coexist;
 this package supplies no copied-reference family, which object-table adds.
 
 - Construct with a SegmentSize, a copyable space handle and lock name, or a

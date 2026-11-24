@@ -255,7 +255,8 @@ their segment base anew on every follow so they survive removal and later
 reattachment at another address; checked follow refuses during the absence.
 
 The build selects a default checking policy by its selected configuration
-header, and both policies coexist in one program. Unchecked low-level pointer
+header, gyldan-store's `gyldan/store/default_check.h`, and both policies
+coexist in one program. Unchecked low-level pointer
 operations have no validation exceptions beyond the two runtime-pointer
 construction paths specified by GEN-19/25; required provider attachment/admission
 can additionally fail through any access path that invokes it. Store allocation errors and snapshot validation retain
