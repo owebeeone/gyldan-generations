@@ -132,7 +132,21 @@ The three sealing callbacks form the `SealingProvider` concept. Heap retains
 the simple optional preflight path and advertises no sealing. Mapped implements
 the exact-extent callbacks and native protection/retry/quarantine protocol;
 see its [selected API](../../gyldan-mapped/dev-docs/API.md) and validation.
-`AllocationIndex` owns holder-prefix interpretation for providers, and
+
+The mapped provider uses a process-private `AllocationIndex`. Each bit marks
+the start of an allocation payload at an eight-byte offset. Summary levels
+mark nonempty groups of 64 bits. A 4 MiB segment uses 8,323 atomic words
+(65 KiB plus 24 bytes on the supported targets), allocated at admission.
+This changes neither the segment format nor the journal.
+
+A lookup checks the current and preceding words first. For longer spans it
+searches the summary levels. The candidate header must describe a payload
+containing the requested byte and fitting in the view. On a miss, the reader
+can extend the validated prefix without allocating. A shorter sealed view
+revalidates from its first object when the prefix extends past its end.
+Writers register new starts directly and invalidate the reused suffix after
+rewind. Detaching a mapping clears the index.
+
 `initialize_database_image` builds the initial descriptor and encoded publication
 in a private image before its provider names the file. `Snapshot::candidate`
 is an owner-only reconstruction capture and grants no current readiness.

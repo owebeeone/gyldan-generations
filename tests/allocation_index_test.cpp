@@ -1,3 +1,4 @@
+#include "allocation_probe.h"
 #include <atomic>
 #include <cstdint>
 #include <cstring>
@@ -313,4 +314,106 @@ TEST(AllocationIndex, ViewEndingBeforeTheScannedPrefixScansFromTheFirstObject) {
     EXPECT_EQ(lookup(index, sealed, cut.header), Outcome{b::Damage::invalid_value});
     EXPECT_EQ(lookup(index, sealed, placed[0].payload), holder(image, placed[0]));
     EXPECT_EQ(lookup(index, image.view(), cut.header), no_holder);
+}
+
+TEST(AllocationIndex, LateReadAcrossMegabytesDoesNotAllocate) {
+    Image image(4 * 1024 * 1024);
+    const auto first = image.place(first_object, 64);
+    const auto wide = image.place(first.end, image.bytes() - first.end - 4096);
+    image.fill(wide.payload, wide.end, object_data);
+    const auto last = image.place(wide.end, 48);
+    const auto middle = b::ByteOffset::at(image.bytes() / 2);
+    const auto early = b::ByteOffset::at(first.payload);
+    const auto late = b::ByteOffset::at(last.payload);
+    g::AllocationIndex index(image.capacity());
+
+    begin_allocation_probe();
+    auto *found = index.find(image.view(), late);
+    const auto attempts = end_allocation_probe();
+    EXPECT_EQ(b::NumberAccess::raw(attempts), 0U);
+    EXPECT_EQ(found, image.header(last));
+    EXPECT_EQ(index.find(image.view(), middle), image.header(wide));
+    EXPECT_EQ(index.find(image.view(), early), image.header(first));
+
+    index.clear();
+    image.fill(first_object, image.bytes(), 0);
+    EXPECT_EQ(index.find(image.view(), late), nullptr);
+}
+
+TEST(AllocationIndex, HeaderStraddlingAWordBoundaryDoesNotBelongToItsPayload) {
+    Image image(64 * 1024);
+    const auto crossing = image.place(8192 - 32, 48);
+    const auto last = image.place(16384, 48);
+    g::AllocationIndex index(image.capacity());
+    EXPECT_EQ(lookup(index, image.view(), last.payload), holder(image, last));
+    EXPECT_EQ(lookup(index, image.view(), 8192), no_holder);
+    EXPECT_EQ(lookup(index, image.view(), crossing.payload + 16), holder(image, crossing));
+    EXPECT_EQ(lookup(index, image.view(), crossing.end), no_holder);
+}
+
+TEST(AllocationIndex, RewindReplacesLargeHolderAndRetainsEarlierStarts) {
+    Image image(64 * 1024);
+    const auto kept = image.place(first_object, 32);
+    const auto original = image.place(kept.end, 24000);
+    auto tail = image.place(original.end, 40);
+    g::AllocationIndex index(image.capacity());
+    EXPECT_EQ(lookup(index, image.view(), tail.payload), holder(image, tail));
+
+    EXPECT_EQ(lookup(index, image.view(), kept.payload), holder(image, kept));
+    EXPECT_EQ(lookup(index, image.view(), 8256), holder(image, original));
+
+    image.fill(kept.end, image.bytes(), 0);
+    const auto smaller = image.place(kept.end, 24);
+    index.insert(b::ByteOffset::at(smaller.payload), b::ByteCount::bytes(smaller.size),
+                 image.header(smaller));
+    const auto replacement = image.place(8192, 384);
+    tail = image.place(32768, 40);
+    EXPECT_EQ(lookup(index, image.view(), tail.payload), holder(image, tail));
+    image.put(smaller.header, unknown_kind, smaller.size);
+    EXPECT_EQ(lookup(index, image.view(), kept.payload), holder(image, kept));
+    EXPECT_EQ(lookup(index, image.view(), replacement.header), no_holder);
+    EXPECT_EQ(lookup(index, image.view(), replacement.payload), holder(image, replacement));
+}
+
+TEST(AllocationIndex, BitmapLongGapsAndFullWordBoundaries) {
+    Image image(4 * 1024 * 1024);
+    const auto first = image.place(first_object, 256);
+    const auto big = image.place(32768 - header_size, 3 * 1024 * 1024 + 3);
+    const auto tail = image.place(big.end + 4096, 20);
+    g::AllocationIndex index(image.capacity());
+    for (auto item : {first, big, tail}) {
+        index.insert(b::ByteOffset::at(item.payload), b::ByteCount::bytes(item.size),
+                     image.header(item));
+    }
+    for (auto slot = big.payload; slot < big.payload + big.size; slot += 511) {
+        ASSERT_EQ(lookup(index, image.view(), slot), holder(image, big));
+    }
+    EXPECT_EQ(lookup(index, image.view(), big.payload + big.size - 1), holder(image, big));
+    EXPECT_EQ(lookup(index, image.view(), big.payload + big.size), no_holder);
+    EXPECT_EQ(lookup(index, image.view(), tail.header), no_holder);
+    EXPECT_EQ(lookup(index, image.view(), tail.payload), holder(image, tail));
+    image.fill(big.header, image.bytes(), 0);
+    const auto replacement = image.place(big.header, 3 * 1024 * 1024 + 16384);
+    index.insert(b::ByteOffset::at(replacement.payload), b::ByteCount::bytes(replacement.size),
+                 image.header(replacement));
+    EXPECT_EQ(lookup(index, image.view(), tail.payload), holder(image, replacement));
+    EXPECT_EQ(lookup(index, image.view(), first.payload), holder(image, first));
+}
+
+TEST(AllocationIndex, FirstWordAndNeighbourRespectGapsAndFutureStarts) {
+    Image image(8192);
+    // Body at zero exercises the first word, which has no preceding word.
+    const auto view = image.view().body_start(b::ByteOffset::at(0));
+    const auto left = image.place(512 - 8 - header_size, 31);
+    const auto right = image.place(left.end + 8, 16);
+    g::AllocationIndex index(image.capacity());
+    EXPECT_EQ(lookup(index, view, 0), no_holder);
+    EXPECT_EQ(lookup(index, view, right.payload), holder(image, right));
+    // Both start bits are now set. A lookup in word one must mask the
+    // later start and find the object that began at the last bit of word zero.
+    EXPECT_EQ(lookup(index, view, 512), holder(image, left));
+    EXPECT_EQ(lookup(index, view, left.payload + left.size - 1), holder(image, left));
+    EXPECT_EQ(lookup(index, view, left.payload + left.size), no_holder);
+    EXPECT_EQ(lookup(index, view, right.header), no_holder);
+    EXPECT_EQ(lookup(index, view, right.payload), holder(image, right));
 }
